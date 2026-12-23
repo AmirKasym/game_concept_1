@@ -274,6 +274,39 @@ internal static class ShipSimulationTests
             var ship = Depart(); ship.SpeedFactor = 0.5; Tick(ship, 2000, 0, 1); Expect(ship.Speed < 4.1, "Water ignored");
             bool rejected = false; try { client.Restore(new StormSnapshot()); } catch (ArgumentException) { rejected = true; } Expect(rejected, "Empty snapshot accepted");
         });
+        Run("Client playback stays smooth under network jitter", delegate {
+            foreach (double jitter in new[] { 0.0, 0.03, 0.08 }) {
+                var timeline = new SnapshotTimeline<double[]>(); var random = new Random(5);
+                var packets = new System.Collections.Generic.Queue<double[]>(); // arrival, host clock
+                double next = 0, arrival = 0, previous = double.NaN, worst = 0, lag = 0; const double frame = 1.0 / 144;
+                for (int i = 0; i < 144 * 30; i++) {
+                    double now = i * frame;
+                    if (now >= next) { // The host sends every 50 ms but its clock moves in 20 ms steps.
+                        next += 0.05; arrival = Math.Max(arrival, now + 0.04 + random.NextDouble() * jitter);
+                        packets.Enqueue(new[] { arrival, Math.Floor(now / 0.02) * 0.02 });
+                    }
+                    while (packets.Count > 0 && packets.Peek()[0] <= now) { var packet = packets.Dequeue(); timeline.Push(packet[1] + 500, now, new[] { packet[1] * 5 }); }
+                    double[] from, to; double blend;
+                    if (!timeline.Sample(now, out from, out to, out blend) || now < 5) continue;
+                    double position = from[0] + (to[0] - from[0]) * blend;
+                    if (!double.IsNaN(previous)) worst = Math.Max(worst, Math.Abs((position - previous) / frame - 5)); // 5 m/s sailing
+                    previous = position; lag = Math.Max(lag, now * 5 - position);
+                }
+                Expect(worst < 1 && lag < 5 * 0.45, "Jitter " + jitter + ": speed error " + worst + ", lag " + lag);
+            }
+        });
+        Run("Playback holds on loss and restarts with the host clock", delegate {
+            var timeline = new SnapshotTimeline<string>(); string from, to; double blend;
+            Expect(!timeline.Sample(0, out from, out to, out blend), "Sampled nothing");
+            timeline.Push(10, 0, "a"); timeline.Push(10.05, 0.05, "b"); timeline.Sample(3, out from, out to, out blend);
+            Expect(from == "b" && to == "b", "Extrapolated past the last snapshot");
+            timeline.Push(0, 3.1, "c"); timeline.Sample(3.1, out from, out to, out blend); Expect(from == "c", "Kept a finished session");
+        });
+        Run("Snapshot blending turns the short way and keeps states", delegate {
+            var a = new ShipSnapshot { heading = 350, x = 0, anchored = true, berth = -1 }; var b = new ShipSnapshot { heading = 10, x = 4, berth = -1 };
+            var middle = ShipSnapshot.Lerp(a, b, 0.5);
+            Expect(Math.Abs(middle.heading % 360) < 1e-9 && middle.x == 2 && middle.anchored && !ShipSnapshot.Lerp(a, b, 1).anchored, "Blend " + middle.heading);
+        });
         Run("Invalid timestep and commands are rejected", delegate {
             foreach (double dt in new[] { 0, -1, 0.2, double.NaN, double.PositiveInfinity }) {
                 bool rejected = false;

@@ -43,7 +43,7 @@ namespace TradeWinds
     public sealed class CoopSession : MonoBehaviour
     {
         private const string InputMessage = "voyage/input-v1", StateMessage = "voyage/state-v1";
-        private const float SendInterval = 0.05f;
+        private const float SendInterval = 0.05f, InputInterval = 1f / 30;
         private sealed class Sailor
         {
             public ShipActor actor;
@@ -67,10 +67,13 @@ namespace TradeWinds
         private Material crewMaterial;
         private CrewInput pending;
         private float nextSend;
+        private readonly SnapshotTimeline<VoyageSnapshot> timeline = new SnapshotTimeline<VoyageSnapshot>();
+        private VoyageSnapshot applied;
+        private CrewPose[] shownCrew = new CrewPose[0];
+        private long[] shownCarriers = new long[0];
         private float connectionDeadline;
         private bool connecting;
         private string address = "127.0.0.1";
-        private Vector3 cargoPosition = new Vector3(1.7f, 2.6f, -1.8f);
         private long carrier = -1;
         public bool Active { get { return connecting || (network != null && network.IsListening); } }
         public bool IsHost { get { return network != null && network.IsHost; } }
@@ -96,7 +99,7 @@ namespace TradeWinds
             network.NetworkConfig.NetworkTransport = transport;
             network.NetworkConfig.EnableSceneManagement = false;
             network.NetworkConfig.ConnectionApproval = true;
-            network.NetworkConfig.ProtocolVersion = 7;
+            network.NetworkConfig.ProtocolVersion = 8;
             network.NetworkConfig.TickRate = 20;
             network.AddNetworkPrefab(Resources.Load<GameObject>("NetworkCargo"));
             network.ConnectionApprovalCallback = Approve;
@@ -140,11 +143,10 @@ namespace TradeWinds
 
         private void PrepareSession()
         {
-            ClearSailors(); pending = new CrewInput(); carrier = -1; LastSnapshot = null;
+            ClearSailors(); pending = new CrewInput(); carrier = -1; LastSnapshot = null; applied = null; timeline.Clear();
             player.SetNetworkMode(true);
             ship.ResetVoyage();
             ship.Paused = false;
-            cargoPosition = new Vector3(1.7f, 2.6f, -1.8f);
             ResetCargo();
             nextSend = 0;
         }
@@ -211,6 +213,7 @@ namespace TradeWinds
                 if (items[i] != null) items[i].gameObject.SetActive(true);
             }
             foreach (var avatar in avatars.Values) if (avatar != null) Destroy(avatar.gameObject);
+            timeline.Clear(); applied = null;
             avatars.Clear(); ClearSailors(); carrier = -1; pending = new CrewInput();
             foreach (var item in items) item.SetReplica(false);
             player.SetNetworkMode(false);
@@ -235,26 +238,25 @@ namespace TradeWinds
             {
                 StopSession(); Status = "Хост не ответил. Проверьте адрес и что игра создана.";
             }
-            if (!Active || Time.unscaledTime < nextSend) return;
-            nextSend = Time.unscaledTime + SendInterval;
+            if (!Active) return;
+            // Everyone draws every frame; only the network traffic is limited.
             if (IsHost)
             {
                 AcceptInput(network.LocalClientId, pending);
                 ClearActions(ref pending);
-                var poses = new CrewPose[sailors.Count];
-                int index = 0;
-                foreach (var pair in sailors)
-                {
-                    ShipActor actor = pair.Value.actor;
-                    bool aboard = actor.Platform != null;
-                    poses[index++] = new CrewPose { id = pair.Key, position = aboard ? ship.transform.InverseTransformPoint(actor.transform.position) : actor.transform.position,
-                        yaw = pair.Value.input.yaw, atHelm = actor.AtHelm, aboard = aboard, climbing = actor.Climbing, grounded = actor.Grounded, swimming = actor.Swimming };
-                }
-                var carriers = new long[items.Length];
-                for (int i = 0; i < items.Length; i++) carriers[i] = items[i].Capture().carrier;
+                CaptureCrew(ref shownCrew, ref shownCarriers);
+                Present(shownCrew, shownCarriers);
+            }
+            else PlayTimeline();
+            if (Time.unscaledTime < nextSend) return;
+            nextSend = Time.unscaledTime + (IsHost ? SendInterval : InputInterval);
+            if (IsHost)
+            {
+                CrewPose[] poses = null; long[] carriers = null;
+                CaptureCrew(ref poses, ref carriers);
                 var snapshot = new VoyageSnapshot { ship = ship.State.Capture(), seaStrength = ship.SeaStrength, crew = poses, cargo = items[0].transform.position,
                     carrier = carriers[0], carriers = carriers, trade = trade.State.Capture(), storm = storm.State.Capture() };
-                Present(snapshot);
+                LastSnapshot = snapshot;
                 foreach (ulong id in network.ConnectedClientsIds)
                     if (id != network.LocalClientId) Send(StateMessage, id, snapshot);
             }
@@ -263,6 +265,57 @@ namespace TradeWinds
                 Send(InputMessage, NetworkManager.ServerClientId, pending);
                 ClearActions(ref pending);
             }
+        }
+
+        private void CaptureCrew(ref CrewPose[] poses, ref long[] carriers)
+        {
+            if (poses == null || poses.Length != sailors.Count) poses = new CrewPose[sailors.Count];
+            int index = 0;
+            foreach (var pair in sailors)
+            {
+                ShipActor actor = pair.Value.actor;
+                bool aboard = actor.Platform != null;
+                poses[index++] = new CrewPose { id = pair.Key, position = aboard ? ship.transform.InverseTransformPoint(actor.transform.position) : actor.transform.position,
+                    yaw = pair.Value.input.yaw, atHelm = actor.AtHelm, aboard = aboard, climbing = actor.Climbing, grounded = actor.Grounded, swimming = actor.Swimming };
+            }
+            if (carriers == null || carriers.Length != items.Length) carriers = new long[items.Length];
+            for (int i = 0; i < items.Length; i++) carriers[i] = items[i].Capture().carrier;
+        }
+
+        // Client: one moment slightly in the past for the hull, crew, storm and trade together.
+        private void PlayTimeline()
+        {
+            if (!timeline.Sample(Time.unscaledTimeAsDouble, out VoyageSnapshot from, out VoyageSnapshot to, out double blend)) return;
+            try
+            {
+                if (from != applied)
+                {
+                    trade.State.Restore(from.trade); storm.State.Restore(from.storm);
+                    ship.SeaStrength = Mathf.Clamp(from.seaStrength, 0, 2);
+                    applied = from;
+                }
+                ship.State.Restore(ShipSnapshot.Lerp(from.ship, to.ship, blend));
+            }
+            catch (ArgumentException) { Debug.LogWarning("Rejected malformed voyage snapshot."); timeline.Clear(); return; }
+            ship.UpdatePresentation();
+            LastSnapshot = from;
+            if (shownCrew.Length != from.crew.Length) shownCrew = new CrewPose[from.crew.Length];
+            for (int i = 0; i < from.crew.Length; i++)
+            {
+                CrewPose pose = from.crew[i];
+                foreach (CrewPose next in to.crew)
+                {
+                    if (next.id != pose.id) continue;
+                    // Stepping on or off the ship changes the coordinate space, not the place.
+                    Vector3 target = next.aboard == pose.aboard ? next.position
+                        : pose.aboard ? ship.transform.InverseTransformPoint(next.position) : ship.transform.TransformPoint(next.position);
+                    if ((target - pose.position).sqrMagnitude < 9) pose.position = Vector3.Lerp(pose.position, target, (float)blend); // Longer jumps are rescues.
+                    pose.yaw = Mathf.LerpAngle(pose.yaw, next.yaw, (float)blend);
+                    break;
+                }
+                shownCrew[i] = pose;
+            }
+            Present(shownCrew, from.carriers);
         }
 
         private void FixedUpdate()
@@ -310,11 +363,7 @@ namespace TradeWinds
                 var snapshot = JsonUtility.FromJson<VoyageSnapshot>(json);
                 if (snapshot == null || snapshot.crew == null || snapshot.crew.Length > 4 || snapshot.carriers == null || snapshot.carriers.Length != items.Length) return;
                 if (!Finite(snapshot.seaStrength)) return;
-                ship.State.Restore(snapshot.ship);
-                trade.State.Restore(snapshot.trade);
-                storm.State.Restore(snapshot.storm);
-                ship.SeaStrength = Mathf.Clamp(snapshot.seaStrength, 0, 2);
-                Present(snapshot);
+                timeline.Push(snapshot.ship.clock, Time.unscaledTimeAsDouble, snapshot);
             }
             catch (Exception) { Debug.LogWarning("Rejected malformed voyage snapshot."); }
         }
@@ -329,13 +378,12 @@ namespace TradeWinds
             }
         }
 
-        private void Present(VoyageSnapshot snapshot)
+        private void Present(CrewPose[] crew, long[] carriers)
         {
-            LastSnapshot = snapshot;
-            cargoPosition = snapshot.cargo; carrier = snapshot.carrier;
+            carrier = carriers[0];
             // Cargo motion and attachment state are owned by NGO components, not this snapshot.
             visibleIds.Clear();
-            foreach (CrewPose pose in snapshot.crew)
+            foreach (CrewPose pose in crew)
             {
                 visibleIds.Add(pose.id);
                 if (pose.id == network.LocalClientId) player.ApplyNetworkPose(pose);
@@ -350,8 +398,9 @@ namespace TradeWinds
                 Transform parent = pose.aboard ? ship.transform : null;
                 if (avatar.transform.parent != parent) avatar.transform.SetParent(parent, true);
                 bool holdsCargo = false;
-                foreach (long holder in snapshot.carriers) holdsCargo |= holder == (long)pose.id;
-                avatar.SetPose(pose.position, pose.yaw - (pose.aboard ? (float)ship.State.Heading : 0), pose.id == network.LocalClientId && !player.ExternalView, holdsCargo);
+                foreach (long holder in carriers) holdsCargo |= holder == (long)pose.id;
+                bool own = pose.id == network.LocalClientId;
+                avatar.SetPose(pose.position, (own ? player.LookYaw : pose.yaw) - (pose.aboard ? (float)ship.State.Heading : 0), own && !player.ExternalView, holdsCargo);
             }
             removedIds.Clear();
             foreach (var pair in avatars) if (!visibleIds.Contains(pair.Key)) removedIds.Add(pair.Key);

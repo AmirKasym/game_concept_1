@@ -9,6 +9,20 @@ namespace TradeWinds
         public bool anchored, blocked;
         public MooringPhase mooring;
         public int berth;
+
+        // Continuous values are blended; states such as the anchor switch with the later snapshot.
+        public static ShipSnapshot Lerp(ShipSnapshot a, ShipSnapshot b, double t)
+        {
+            ShipSnapshot result = t < 1 ? a : b;
+            double turn = ((b.heading - a.heading) % 360 + 540) % 360 - 180;
+            result.heading = ((a.heading + turn * t) % 360 + 360) % 360;
+            result.x = a.x + (b.x - a.x) * t; result.z = a.z + (b.z - a.z) * t;
+            result.speed = a.speed + (b.speed - a.speed) * t; result.sail = a.sail + (b.sail - a.sail) * t;
+            result.rudder = a.rudder + (b.rudder - a.rudder) * t; result.distance = a.distance + (b.distance - a.distance) * t;
+            result.clock = a.clock + (b.clock - a.clock) * t; result.wind = a.wind + (b.wind - a.wind) * t;
+            result.sway = a.sway + (b.sway - a.sway) * t;
+            return result;
+        }
     }
 
     public enum MooringPhase { None, Approaching, Moored, CastingOff }
