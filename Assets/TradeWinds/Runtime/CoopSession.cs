@@ -12,6 +12,7 @@ namespace TradeWinds
     {
         public float horizontal, forward, yaw, pitch;
         public bool sprint, jump, helm, anchor, cargo, throwItem, swimUp;
+        public int choice; // Contract board line, 0 when nothing was pressed.
     }
 
     [Serializable]
@@ -31,7 +32,8 @@ namespace TradeWinds
         public CrewPose[] crew;
         public Vector3 cargo;
         public long carrier = -1;
-        public CargoPose[] items;
+        public long[] carriers; // By cargo id. Poses are replicated by NGO components.
+        public TradeSnapshot trade;
     }
 
     // Small LAN prototype: NGO supplies connections and reliable delivery; only the
@@ -58,6 +60,7 @@ namespace TradeWinds
         private DeckPlayer player;
         private PickableItem[] items;
         private PickableItem[] offlineItems;
+        private TradeManager trade;
         public PickableItem[] CargoItems { get { return items; } }
         private Material crewMaterial;
         private CrewInput pending;
@@ -74,8 +77,9 @@ namespace TradeWinds
         public VoyageSnapshot LastSnapshot { get; private set; }
         public ulong LocalClientId { get { return network.LocalClientId; } }
 
-        public void Initialize(ShipController controller, DeckPlayer deckPlayer, PickableItem[] cargo, Material material)
+        public void Initialize(ShipController controller, DeckPlayer deckPlayer, PickableItem[] cargo, TradeManager tradeManager, Material material)
         {
+            trade = tradeManager;
             ship = controller; player = deckPlayer; items = cargo; crewMaterial = material;
             offlineItems = (PickableItem[])items.Clone();
             Application.runInBackground = true;
@@ -90,7 +94,7 @@ namespace TradeWinds
             network.NetworkConfig.NetworkTransport = transport;
             network.NetworkConfig.EnableSceneManagement = false;
             network.NetworkConfig.ConnectionApproval = true;
-            network.NetworkConfig.ProtocolVersion = 5;
+            network.NetworkConfig.ProtocolVersion = 6;
             network.NetworkConfig.TickRate = 20;
             network.AddNetworkPrefab(Resources.Load<GameObject>("NetworkCargo"));
             network.ConnectionApprovalCallback = Approve;
@@ -220,6 +224,7 @@ namespace TradeWinds
             pending.jump |= input.jump; pending.helm |= input.helm;
             pending.anchor |= input.anchor; pending.cargo |= input.cargo;
             pending.throwItem |= input.throwItem;
+            if (input.choice != 0) pending.choice = input.choice;
         }
 
         private void Update()
@@ -243,10 +248,10 @@ namespace TradeWinds
                     poses[index++] = new CrewPose { id = pair.Key, position = aboard ? ship.transform.InverseTransformPoint(actor.transform.position) : actor.transform.position,
                         yaw = pair.Value.input.yaw, atHelm = actor.AtHelm, aboard = aboard, climbing = actor.Climbing, grounded = actor.Grounded, swimming = actor.Swimming };
                 }
-                var cargoPoses = new CargoPose[items.Length];
-                for (int i = 0; i < items.Length; i++) cargoPoses[i] = items[i].Capture();
+                var carriers = new long[items.Length];
+                for (int i = 0; i < items.Length; i++) carriers[i] = items[i].Capture().carrier;
                 var snapshot = new VoyageSnapshot { ship = ship.State.Capture(), seaStrength = ship.SeaStrength, crew = poses, cargo = items[0].transform.position,
-                    carrier = cargoPoses[0].carrier, items = cargoPoses };
+                    carrier = carriers[0], carriers = carriers, trade = trade.State.Capture() };
                 Present(snapshot);
                 foreach (ulong id in network.ConnectedClientsIds)
                     if (id != network.LocalClientId) Send(StateMessage, id, snapshot);
@@ -282,6 +287,8 @@ namespace TradeWinds
             input.jump |= sailor.input.jump; input.helm |= sailor.input.helm;
             input.anchor |= sailor.input.anchor; input.cargo |= sailor.input.cargo;
             input.throwItem |= sailor.input.throwItem;
+            if (input.choice < 0 || input.choice > TradeManager.AbandonChoice) input.choice = 0;
+            if (input.choice == 0) input.choice = sailor.input.choice;
             sailor.input = input; sailor.lastInput = Time.unscaledTime;
         }
 
@@ -299,9 +306,10 @@ namespace TradeWinds
             {
                 reader.ReadValueSafe(out string json);
                 var snapshot = JsonUtility.FromJson<VoyageSnapshot>(json);
-                if (snapshot == null || snapshot.crew == null || snapshot.crew.Length > 4 || snapshot.items == null || snapshot.items.Length != items.Length) return;
+                if (snapshot == null || snapshot.crew == null || snapshot.crew.Length > 4 || snapshot.carriers == null || snapshot.carriers.Length != items.Length) return;
                 if (!Finite(snapshot.seaStrength)) return;
                 ship.State.Restore(snapshot.ship);
+                trade.State.Restore(snapshot.trade);
                 ship.SeaStrength = Mathf.Clamp(snapshot.seaStrength, 0, 2);
                 Present(snapshot);
             }
@@ -339,7 +347,7 @@ namespace TradeWinds
                 Transform parent = pose.aboard ? ship.transform : null;
                 if (avatar.transform.parent != parent) avatar.transform.SetParent(parent, true);
                 bool holdsCargo = false;
-                foreach (CargoPose cargo in snapshot.items) holdsCargo |= cargo.carrier == (long)pose.id;
+                foreach (long holder in snapshot.carriers) holdsCargo |= holder == (long)pose.id;
                 avatar.SetPose(pose.position, pose.yaw - (pose.aboard ? (float)ship.State.Heading : 0), pose.id == network.LocalClientId && !player.ExternalView, holdsCargo);
             }
             removedIds.Clear();
@@ -347,7 +355,7 @@ namespace TradeWinds
             foreach (ulong id in removedIds) { Destroy(avatars[id].gameObject); avatars.Remove(id); }
         }
 
-        public void ResetCargo() { foreach (var item in items) item.ResetItem(); }
+        public void ResetCargo() { foreach (var item in items) item.ResetItem(); trade.ResetTrade(); }
 
         public void RegisterCargo(int id, PickableItem item)
         {
@@ -393,7 +401,7 @@ namespace TradeWinds
         }
 
         private static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
-        private static void ClearActions(ref CrewInput input) { input.jump = input.helm = input.anchor = input.cargo = input.throwItem = false; }
+        private static void ClearActions(ref CrewInput input) { input.jump = input.helm = input.anchor = input.cargo = input.throwItem = false; input.choice = 0; }
 
         private void OnDestroy()
         {

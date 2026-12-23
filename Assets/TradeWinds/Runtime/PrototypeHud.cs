@@ -8,6 +8,9 @@ namespace TradeWinds
     {
         private ShipController ship;
         private DeckPlayer player;
+        private TradeManager trade;
+        private ContractBoard board;
+        private string boardText = "", tradeText = "", resultText = "";
         private GUIStyle title, label, muted, button, promptStyle;
         private bool lowQuality;
         private UniversalRenderPipelineAsset pipeline;
@@ -16,8 +19,9 @@ namespace TradeWinds
         private string prompt = "", helmHint = "", heading = "000", speed = "0.0";
         private float nextTextUpdate;
 
-        public void Initialize(ShipController controller, DeckPlayer deckPlayer)
+        public void Initialize(ShipController controller, DeckPlayer deckPlayer, TradeManager tradeManager)
         {
+            trade = tradeManager;
             ship = controller; player = deckPlayer;
             pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (pipeline != null) { originalScale = pipeline.renderScale; originalShadows = pipeline.shadowDistance; }
@@ -28,14 +32,72 @@ namespace TradeWinds
             nextTextUpdate = Time.unscaledTime + 0.08f;
             heading = ship.State.Heading.ToString("000"); speed = (System.Math.Abs(ship.State.Speed) * 1.944).ToString("0.0") + (ship.State.Speed < -0.05 && ship.State.Mooring == MooringPhase.None ? " уз назад" : " уз");
             helmHint = player.AtHelm ? ship.HelmHint : "";
-            prompt = "";
+            prompt = ""; board = null; DescribeTrade();
             if (player.Paused || player.ExternalView) return;
             var camera = player.View;
             Component target = PlayerInteraction.FindTarget(camera.transform.position, camera.transform.forward, hits);
-            if (target is PickableItem item && !item.isCarried) prompt = "поднять " + item.ItemName;
+            if (target is PickableItem item && !item.isCarried) prompt = "поднять " + item.ItemName + Condition(item);
+            else if (target is ContractBoard seen) { board = seen; boardText = DescribeBoard(); }
             else if (target is LadderInteraction ladder) prompt = ladder.IsRescueRope ? "зацепиться за канат" : "встать на трап";
             else if (target is HelmInteraction && player.NearHelm) prompt = player.AtHelm ? "отпустить штурвал" : "взяться за штурвал";
         }
+        private string Condition(PickableItem item)
+        {
+            int index = trade.IndexOf(item);
+            return index < 0 ? "" : " (состояние " + Percent(trade.State.Condition(index, trade.Clock)) + ")";
+        }
+
+        private void DescribeTrade()
+        {
+            var state = trade.State; var terms = state.Active;
+            tradeText = "Казна: " + state.Money;
+            if (terms != null)
+            {
+                double left = state.TimeLeft(trade.Clock), worst = 1;
+                for (int i = 0; i < terms.Count; i++) worst = System.Math.Min(worst, state.Condition(i, trade.Clock));
+                tradeText += "\n" + terms.Good.Name + " ×" + terms.Count + " → " + TradeVoyage.Ports[terms.Destination]
+                    + "\n" + (left >= 0 ? "Осталось " + Minutes(left) : "Опоздание " + Minutes(-left)) + "   |   груз от " + Percent(worst);
+            }
+            resultText = "";
+            if (!state.HasResult || trade.Clock - state.Result.finishedAt > 20) return;
+            var result = state.Result; var closed = TradeVoyage.Contracts[result.contract];
+            resultText = "Доставлено: " + result.delivered + " из " + closed.Count + " (" + closed.Good.Name + ")"
+                + "\n\nЦена груза:   +" + result.gross
+                + "\nПорча и бой:   −" + result.damageLoss
+                + "\nОпоздание:   −" + result.lateLoss
+                + "\nШтраф за недостачу:   −" + result.missingFine
+                + "\n\nИтог рейса:   " + (result.net >= 0 ? "+" : "−") + System.Math.Abs(result.net)
+                + "\nВ казне:   " + state.Money;
+        }
+
+        private string DescribeBoard()
+        {
+            var terms = trade.State.Active; string text = "";
+            if (terms == null)
+            {
+                for (int i = 0; i < TradeVoyage.ContractsPerPort; i++)
+                {
+                    var offer = TradeVoyage.Offer(board.Port, i);
+                    text += "[" + (i + 1) + "]  " + offer.Good.Name + " ×" + offer.Count + " → " + TradeVoyage.Ports[offer.Destination]
+                        + "   " + offer.Reward + " монет,  " + Minutes(offer.Seconds)
+                        + "\n       " + offer.Good.Trait + ", ящик " + offer.Good.Weight.ToString("0") + " кг\n";
+                }
+                return text + "\nНажмите цифру, чтобы взять контракт";
+            }
+            text = "Контракт: " + terms.Good.Name + " ×" + terms.Count + " → " + TradeVoyage.Ports[terms.Destination] + "\n\n";
+            if (board.Port == terms.Destination)
+            {
+                int count = trade.CountAshore(board);
+                text += "На причале: " + count + " из " + terms.Count + "\n" + (count == 0 ? "Вынесите ящики с корабля на причал."
+                    : count < terms.Count ? "[E]  Сдать только это. За остальное — штраф." : "[E]  Сдать груз") + "\n";
+            }
+            else text += "Погрузите ящики и отвезите их в порт назначения.\n";
+            return text + "\n[4]  Отказаться от контракта: штраф " + System.Math.Round(terms.Reward * TradeVoyage.MissingShare);
+        }
+
+        private static string Minutes(double seconds) { int value = (int)seconds; return value / 60 + ":" + (value % 60).ToString("00"); }
+        private static string Percent(double value) { return System.Math.Round(value * 100) + "%"; }
+
         private void OnGUI()
         {
             if (ship == null) return;
@@ -53,9 +115,19 @@ namespace TradeWinds
                     Fill(new Rect(340, 610, 600, 36), new Color(0.02f, 0.04f, 0.045f, 0.65f));
                     GUI.Label(new Rect(340, 610, 600, 36), helmHint, promptStyle);
                 }
+                Fill(new Rect(920, 24, 336, 78), new Color(0.02f, 0.04f, 0.045f, 0.65f));
+                GUI.Label(new Rect(934, 30, 310, 70), tradeText, label);
+                if (board != null) Panel("ДОСКА КОНТРАКТОВ: " + TradeVoyage.Ports[board.Port], boardText, new Rect(330, 400, 620, 230));
+                if (resultText.Length > 0) Panel("РЕЙС ЗАВЕРШЁН", resultText, new Rect(440, 110, 400, 270));
                 if (prompt.Length > 0) GUI.Label(new Rect(320, 384, 640, 54), "Нажмите [E], чтобы " + prompt, promptStyle);
             }
             GUI.matrix = original;
+        }
+        private void Panel(string heading, string text, Rect area)
+        {
+            Fill(area, new Color(0.025f, 0.035f, 0.04f, 0.88f));
+            GUI.Label(new Rect(area.x + 20, area.y + 14, area.width - 40, 34), heading, title);
+            GUI.Label(new Rect(area.x + 20, area.y + 54, area.width - 40, area.height - 60), text, label);
         }
         private void DrawPause()
         {
@@ -64,7 +136,7 @@ namespace TradeWinds
             GUI.Label(new Rect(32, 82, 800, 28), player.Session.Active ? "Сетевая игра продолжается" : "Первый рейс", muted);
             GUI.Label(new Rect(32, 144, 360, 32), "Управление", title);
             GUI.Label(new Rect(32, 194, 365, 430),
-                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие\nЛКМ   Бросить ящик\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
+                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие, положить ящик\nЛКМ   Бросить ящик\n1–4 у доски   Контракты\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
             GUI.Label(new Rect(435, 144, 420, 32), "Настройки", title);
             GUI.Label(new Rect(435, 200, 420, 24), "Чувствительность мыши", label);
             player.Sensitivity = GUI.HorizontalSlider(new Rect(435, 238, 390, 20), player.Sensitivity, 0.04f, 0.3f);

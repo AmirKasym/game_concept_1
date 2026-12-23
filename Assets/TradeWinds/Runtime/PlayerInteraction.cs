@@ -41,14 +41,15 @@ namespace TradeWinds
                 var ladder = hit.collider.GetComponentInParent<LadderInteraction>();
                 var helm = hit.collider.GetComponentInParent<HelmInteraction>();
                 if (hit.collider.isTrigger && ladder == null && helm == null) continue;
-                nearest = hit.distance; target = item != null ? (Component)item : ladder != null ? (Component)ladder : helm;
+                var board = hit.collider.GetComponentInParent<ContractBoard>();
+                nearest = hit.distance; target = item != null ? (Component)item : ladder != null ? (Component)ladder : helm != null ? (Component)helm : board;
             }
             return target;
         }
 
         public bool TryInteract()
         {
-            if (HeldItem != null) { Release(true); return true; }
+            if (HeldItem != null) { Release(false); return true; } // Set down gently; the mouse button throws.
             Component target = FindTarget();
             if (target is PickableItem item)
             {
@@ -57,7 +58,13 @@ namespace TradeWinds
             }
             if (target is LadderInteraction ladder) { ladder.TryBegin(actor); return true; }
             if (target is HelmInteraction helm) return helm.TryBegin(actor);
+            if (target is ContractBoard board) { board.Trade.Deliver(board); return true; }
             return false;
+        }
+
+        public void Choose(int choice)
+        {
+            if (choice > 0 && FindTarget() is ContractBoard board) board.Trade.Choose(board, choice);
         }
 
         public void Release(bool throwForward)

@@ -28,11 +28,12 @@ namespace TradeWinds
             Time.fixedDeltaTime = 0.02f;
             PickableItem[] cargo = ShipPhysicsSetup.Install(ship, transform, sceneCargo, crewMaterial);
             EnvironmentSetup.Install(transform, ship, crewMaterial);
-            HarborSetup.Install(ship, crewMaterial);
+            var trade = gameObject.AddComponent<TradeManager>(); trade.Initialize(ship, cargo);
+            HarborSetup.Install(ship, trade, crewMaterial);
             scenePlayer.Initialize(ship, sceneCamera);
             gameObject.AddComponent<VoyageFeedback>().Initialize(sceneCamera, scenePlayer, cargo);
-            gameObject.AddComponent<CoopSession>().Initialize(ship, scenePlayer, cargo, crewMaterial);
-            gameObject.AddComponent<PrototypeHud>().Initialize(ship, scenePlayer);
+            gameObject.AddComponent<CoopSession>().Initialize(ship, scenePlayer, cargo, trade, crewMaterial);
+            gameObject.AddComponent<PrototypeHud>().Initialize(ship, scenePlayer, trade);
             Debug.Log("First Voyage ready: ship, ocean, three islands, walking, jumping and co-op lobby.");
         }
 

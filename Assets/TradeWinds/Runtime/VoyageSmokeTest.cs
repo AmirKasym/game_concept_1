@@ -47,6 +47,7 @@ namespace TradeWinds
             player.SetPaused(false);
             if (role == "systems") { yield return RunSystems(); yield break; }
             if (role == "water") { yield return RunWater(); yield break; }
+            if (role == "trade") { yield return RunTrade(); yield break; }
             if (role == "mooring") { yield return RunMooring(); yield break; }
             if (role == "cargo-host" || role == "cargo-client") { yield return RunNetworkCargo(); yield break; }
             if (role == "host") session.StartHost(); else session.StartClient("127.0.0.1");
@@ -174,7 +175,7 @@ namespace TradeWinds
             float carriedDistance = Vector3.Distance(carriedStart, actor.transform.position);
             Check(carriedDistance > 0.5f && carriedDistance < 1.22f, "Weighted movement is applied to the controller");
             yield return Keys(0.15f, Key.E); yield return Keys(0.1f);
-            Check(!cargo.isCarried && cargo.Body.useGravity && !cargo.Body.isKinematic && cargo.Body.linearVelocity.magnitude > 1, "E releases and throws with gravity and impulse");
+            Check(!cargo.isCarried && cargo.Body.useGravity && !cargo.Body.isKinematic && cargo.Body.linearVelocity.magnitude < 3, "E sets the crate down without a throw");
 
             cargo.ResetItem(); actor.Respawn(new Vector3(1.7f, 2.2f, -3.6f)); yield return Keys(0.5f);
             player.LookAtPoint(cargo.transform.position); yield return Keys(0.2f); yield return Keys(0.15f, Key.E); yield return Keys(0.4f);
@@ -208,6 +209,41 @@ namespace TradeWinds
         {
             if (!passed) systemFailures++;
             systemResults.AppendLine((passed ? "PASS " : "FAIL ") + name);
+        }
+
+        // One full contract through the real board, crates and pier zones; sailing is covered by RunMooring.
+        private IEnumerator RunTrade()
+        {
+            var actor = player.OfflineActor; var trade = FindFirstObjectByType<TradeManager>();
+            var boards = FindObjectsByType<ContractBoard>(FindObjectsSortMode.None);
+            yield return Keys(1);
+            for (int port = 0; port < 2; port++)
+            {
+                var from = Array.Find(boards, value => value.Port == port); var to = Array.Find(boards, value => value.Port != port);
+                string label = TradeVoyage.Ports[port] + ": "; int money = trade.State.Money;
+                yield return StandAt(actor, from); yield return Keys(0.15f, Key.Digit2); yield return Keys(1.5f);
+                Check(trade.State.Active != null && trade.State.Active.Origin == port, label + "contract taken at the board");
+                yield return Capture("trade-board-" + port + ".png");
+                if (trade.State.Active == null) continue;
+                int count = trade.State.Active.Count;
+                Check(trade.CountAshore(from) == count, label + "all crates rest on the pier: " + trade.CountAshore(from));
+                Check(trade.State.Condition(0, trade.Clock) > 0.99, label + "appearing does not damage goods");
+                player.LookAtPoint(trade.Crate(0).transform.position);
+                for (int i = 0; i < count; i++) trade.Crate(i).Body.position = to.CratePosition(i);
+                yield return Keys(1.5f);
+                yield return StandAt(actor, to); yield return Keys(0.15f, Key.E); yield return Keys(0.5f);
+                Check(trade.State.HasResult && trade.State.Result.delivered == count && trade.State.Money > money, label + "delivery paid, money " + money + " -> " + trade.State.Money);
+                Check(trade.Crate(0).State == CargoState.Stored, label + "delivered crates leave the pier");
+                yield return Capture("trade-result-" + port + ".png");
+            }
+            Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": trade failures=" + systemFailures + "\n" + systemResults);
+        }
+
+        private IEnumerator StandAt(ShipActor actor, ContractBoard board)
+        {
+            actor.Controller.enabled = false; actor.Detach();
+            actor.transform.position = board.transform.TransformPoint(new Vector3(0, 0.1f, -1.4f)); actor.Controller.enabled = true;
+            yield return Keys(0.4f); player.LookAtPoint(board.transform.TransformPoint(new Vector3(0, 1.55f, 0))); yield return Keys(0.2f);
         }
 
         // Both harbours, both sides of the hull: moor, carry a crate ashore, return, cast off.

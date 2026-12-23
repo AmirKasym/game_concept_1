@@ -61,9 +61,10 @@ namespace TradeWinds
             {
                 var value = Capture();
                 bool changedSpace = motion.InLocalSpace != (value.state == CargoState.Secured);
+                bool toggledStorage = (Attachment.Value.state == CargoState.Stored) != (value.state == CargoState.Stored);
                 Attachment.Value = value;
                 motion.InLocalSpace = value.state == CargoState.Secured;
-                if (changedSpace) motion.Teleport(motion.InLocalSpace ? transform.localPosition : transform.position,
+                if (changedSpace || toggledStorage) motion.Teleport(motion.InLocalSpace ? transform.localPosition : transform.position,
                     motion.InLocalSpace ? transform.localRotation : transform.rotation, transform.localScale);
             }
             else if (Attachment.Value.state == CargoState.Secured)

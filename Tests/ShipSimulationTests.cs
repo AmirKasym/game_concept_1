@@ -171,6 +171,43 @@ internal static class ShipSimulationTests
             var ship = Moor(Berths()[0]); ship.Reset(); ship.ToggleAnchor(); Tick(ship, 500, 0, 1);
             Expect(ship.Mooring == MooringPhase.None && ship.Z > 5, "Mooring survived reset");
         });
+        Run("Perfect delivery pays the full reward", delegate {
+            var trade = new TradeVoyage(); Expect(trade.Take(0, 1, 50) && !trade.Take(0, 0, 50), "Take rules");
+            Expect(!trade.Deliver(0, All(), 100) && trade.Deliver(1, All(), 100), "Wrong port rules");
+            Expect(trade.Result.net == TradeVoyage.Offer(0, 1).Reward && trade.Money == 100 + trade.Result.net && trade.Active == null, "Payment " + trade.Money);
+            Expect(!trade.Deliver(1, All(), 100), "Paid twice");
+        });
+        Run("Spoilage, impacts, delay and missing crates reduce payment", delegate {
+            var trade = new TradeVoyage(); trade.Take(0, 0, 0); trade.Hit(0, 100); trade.Deliver(1, All(), 100);
+            Expect(trade.Result.gross == 160 && trade.Result.damageLoss == 52 && trade.Result.net == 108, "Fish " + trade.Result.net);
+            trade.Reset(); trade.Take(0, 1, 0); trade.Hit(0, TradeVoyage.SafeImpact); Expect(trade.Condition(0, 0) == 1, "Gentle drop hurt");
+            trade.Hit(0, 9); Expect(Math.Abs(trade.Condition(0, 0) - 0.4) < 1e-9, "Glass survived a throw");
+            var two = All(); two[2] = false; trade.Deliver(1, two, 361);
+            Expect(trade.Result.late && trade.Result.delivered == 2 && trade.Result.damageLoss == 48 && trade.Result.lateLoss == 56 && trade.Result.missingFine == 40 && trade.Result.net == 16, "Glass " + trade.Result.net);
+        });
+        Run("Abandoning fines the crew but never leaves a debt", delegate {
+            var trade = new TradeVoyage(); Expect(!trade.Abandon(0), "Nothing to abandon");
+            trade.Take(0, 2, 0); trade.Abandon(10); Expect(trade.Result.net == -125 && trade.Money == 0 && trade.Take(1, 0, 10), "Fine " + trade.Money);
+        });
+        Run("An empty pier cannot close a contract", delegate {
+            var trade = new TradeVoyage(); trade.Take(0, 0, 0); Expect(!trade.Deliver(1, new bool[6], 10) && trade.Active != null, "Closed by accident");
+        });
+        Run("Every contract fits the crate pool and is profitable", delegate {
+            Expect(TradeVoyage.Contracts.Length == TradeVoyage.Ports.Length * TradeVoyage.ContractsPerPort, "Board size");
+            for (int i = 0; i < TradeVoyage.Contracts.Length; i++) {
+                var terms = TradeVoyage.Contracts[i];
+                Expect(terms.Count <= TradeVoyage.MaxCrates && terms.Origin == i / TradeVoyage.ContractsPerPort && terms.Destination != terms.Origin, "Terms " + i);
+                var trade = new TradeVoyage(); trade.Take(terms.Origin, i % TradeVoyage.ContractsPerPort, 0); trade.Deliver(terms.Destination, All(), terms.Seconds);
+                Expect(trade.Result.net > terms.Reward / 2 && !trade.Result.late, "Unprofitable " + i);
+            }
+        });
+        Run("Trade snapshot reproduces the settlement", delegate {
+            var host = new TradeVoyage(); host.Take(1, 1, 5); host.Hit(2, 8);
+            var client = new TradeVoyage(); client.Restore(host.Capture()); host.Hit(1, 8);
+            Expect(client.Condition(1, 9) == 1 && client.Condition(2, 9) == host.Condition(2, 9) && client.TimeLeft(9) == host.TimeLeft(9), "Snapshot shares or loses state");
+            var bad = host.Capture(); bad.contract = 99; bool rejected = false;
+            try { client.Restore(bad); } catch (ArgumentException) { rejected = true; } Expect(rejected, "Invalid contract accepted");
+        });
         Run("Invalid timestep and commands are rejected", delegate {
             foreach (double dt in new[] { 0, -1, 0.2, double.NaN, double.PositiveInfinity }) {
                 bool rejected = false;
@@ -191,6 +228,7 @@ internal static class ShipSimulationTests
         return failed == 0 ? 0 : 1;
     }
 
+    private static bool[] All() { return new[] { true, true, true, true, true, true }; }
     // World poses used by HarborSetup, plus a rotated pier.
     private static MooringBerth[] Berths()
     {

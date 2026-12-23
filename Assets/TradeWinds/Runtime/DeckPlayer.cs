@@ -61,11 +61,15 @@ namespace TradeWinds
                 swimUp = keyboard.spaceKey.isPressed,
                 jump = keyboard.spaceKey.wasPressedThisFrame, helm = keyboard.eKey.wasPressedThisFrame,
                 anchor = keyboard.bKey.wasPressedThisFrame, cargo = keyboard.fKey.wasPressedThisFrame,
-                throwItem = mouse != null && mouse.leftButton.wasPressedThisFrame
+                throwItem = mouse != null && mouse.leftButton.wasPressedThisFrame,
+                choice = keyboard.digit1Key.wasPressedThisFrame ? 1 : keyboard.digit2Key.wasPressedThisFrame ? 2
+                    : keyboard.digit3Key.wasPressedThisFrame ? 3 : keyboard.digit4Key.wasPressedThisFrame ? 4 : 0
             };
             if (Session != null && Session.Active) { Session.SetInput(input); return; }
             input.jump |= pending.jump; input.helm |= pending.helm; input.cargo |= pending.cargo;
-            input.anchor |= pending.anchor; input.throwItem |= pending.throwItem; pending = input;
+            input.anchor |= pending.anchor; input.throwItem |= pending.throwItem;
+            if (input.choice == 0) input.choice = pending.choice;
+            pending = input;
             if (keyboard.rKey.wasPressedThisFrame) ResetPlayerAndShip();
         }
 
@@ -73,7 +77,7 @@ namespace TradeWinds
         {
             if (OfflineActor == null || Paused || (Session != null && Session.Active)) return;
             OfflineActor.Step(pending, Time.fixedDeltaTime);
-            pending.jump = pending.helm = pending.cargo = pending.anchor = pending.throwItem = false;
+            pending.jump = pending.helm = pending.cargo = pending.anchor = pending.throwItem = false; pending.choice = 0;
         }
 
         public void ApplyNetworkPose(CrewPose pose)

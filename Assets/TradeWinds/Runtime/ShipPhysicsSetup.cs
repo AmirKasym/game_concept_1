@@ -49,6 +49,12 @@ namespace TradeWinds
             second.Configure(1, ship, "Инструменты", 25); items.Add(second);
             var third = Object.Instantiate(prefab, ship.transform.TransformPoint(new Vector3(0, 2.6f, 5.4f)), ship.transform.rotation).GetComponent<PickableItem>();
             third.Configure(2, ship, "Торговый груз", 18); items.Add(third);
+            // Hidden pool for contract goods. A crate that sinks for good returns to this spot on deck.
+            for (int i = 0; i < TradeVoyage.MaxCrates; i++)
+            {
+                var crate = Object.Instantiate(prefab, ship.transform.TransformPoint(new Vector3(-1.5f + i * 0.6f, 2.7f, 1.4f)), ship.transform.rotation).GetComponent<PickableItem>();
+                crate.Configure(TradeManager.FirstCrateId + i, ship, "Груз по контракту", 8); items.Add(crate);
+            }
             Physics.SyncTransforms();
             return items.ToArray();
         }

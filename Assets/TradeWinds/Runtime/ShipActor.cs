@@ -60,6 +60,7 @@ namespace TradeWinds
                 return;
             }
             if (input.throwItem) Interaction.Release(true);
+            if (input.choice > 0) Interaction.Choose(input.choice);
             if (input.helm || input.cargo)
             {
                 if (AtHelm) HomeShip.ReleaseHelm(this);
