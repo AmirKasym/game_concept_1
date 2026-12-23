@@ -349,6 +349,16 @@ internal static class ShipSimulationTests
             bad[0].version = 99; bad[1].levels = null; bad[2].levels[0] = 50; bad[3].demand[2] = double.NaN;
             foreach (var save in bad) { bool rejected = false; try { loaded.RestoreCampaign(save); } catch (ArgumentException) { rejected = true; } Expect(rejected && loaded.Money == trade.Money, "Damaged save accepted"); }
         });
+        Run("New campaign brings the first storm again", delegate {
+            foreach (bool forget in new[] { false, true }) {
+                var trade = new TradeVoyage(1); var storm = new StormVoyage(1); trade.Take(0, 1, 0);
+                for (int i = 1; i < 2000; i++) storm.Step(0.02, i * 0.02, 0.5, true, trade.Serial);
+                trade.Reset(); if (forget) storm.Reset(); trade.Take(0, 1, 40);
+                for (int i = 2000; i < 6000; i++) storm.Step(0.02, i * 0.02, 0.5, false, trade.Serial);
+                for (int i = 6000; i < 8000; i++) storm.Step(0.02, i * 0.02, 0.5, true, trade.Serial);
+                Expect((storm.Level(160) > 0.9) == forget, "Storm after reset, forget=" + forget + ": " + storm.Level(160));
+            }
+        });
         Run("Invalid timestep and commands are rejected", delegate {
             foreach (double dt in new[] { 0, -1, 0.2, double.NaN, double.PositiveInfinity }) {
                 bool rejected = false;

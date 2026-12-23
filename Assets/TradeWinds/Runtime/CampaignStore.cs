@@ -38,8 +38,10 @@ namespace TradeWinds
             {
                 string path = FilePath, temporary = path + ".tmp";
                 File.WriteAllText(temporary, JsonUtility.ToJson(save));
-                // The previous good file becomes the backup, so a crash never leaves half a save.
-                if (File.Exists(path)) File.Replace(temporary, path, path + ".bak"); else File.Move(temporary, path);
+                // The previous file becomes the backup, but a damaged one must not replace a good backup.
+                CampaignSave previous;
+                if (TryRead(path, out previous)) File.Replace(temporary, path, path + ".bak");
+                else { File.Delete(path); File.Move(temporary, path); }
             }
             catch (Exception error) { Debug.LogWarning("Campaign was not saved: " + error.Message); }
         }

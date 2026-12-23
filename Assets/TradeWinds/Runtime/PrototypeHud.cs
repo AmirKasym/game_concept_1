@@ -198,7 +198,8 @@ namespace TradeWinds
                 bool confirming = Time.unscaledTime < confirmUntil;
                 if (GUI.Button(new Rect(435, 494, 390, 42), confirming ? "Точно? Деньги и улучшения пропадут" : "Новая кампания", button))
                 {
-                    if (confirming) trade.NewCampaign();
+                    // Voyage numbers restart with the campaign, so the storm must forget the old ones too.
+                    if (confirming) { trade.NewCampaign(); storm.ResetStorm(); }
                     confirmUntil = confirming ? 0 : Time.unscaledTime + 4;
                 }
             }
