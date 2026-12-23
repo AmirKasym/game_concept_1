@@ -28,8 +28,11 @@ namespace TradeWinds
         public double PumpedAt { get; private set; }
         public double FloodedAt { get; private set; }
         public int Floods { get; private set; }
+        // Ship upgrades, set by the host. Higher is better, 1 is the basic ship.
+        public double HullFactor { get; set; }
+        public double PumpFactor { get; set; }
 
-        public StormVoyage(int seed) { random = new Random(seed); Reset(); }
+        public StormVoyage(int seed) { random = new Random(seed); HullFactor = PumpFactor = 1; Reset(); }
 
         public void Reset()
         {
@@ -78,7 +81,7 @@ namespace TradeWinds
             }
             if (level > 0.8)
             {
-                nextLeak -= dt * (0.6 + 0.8 * Math.Max(0, Math.Min(1, sail))); // Carrying sail strains the hull.
+                nextLeak -= dt * (0.6 + 0.8 * Math.Max(0, Math.Min(1, sail))) / HullFactor; // Carrying sail strains the hull.
                 if (nextLeak <= 0) { OpenLeak(); nextLeak = 11 + random.NextDouble() * 7; }
             }
             Water = Math.Min(1, Water + OpenLeaks * LeakRate * dt);
@@ -90,7 +93,7 @@ namespace TradeWinds
         // A heavy loose crate sliding into the side can break a plank.
         public bool Slam(double weight, double speed, double clock)
         {
-            if (Level(clock) < 0.2 || clock < slamAllowedAt || !(weight * speed * speed >= SlamEnergy)) return false;
+            if (Level(clock) < 0.2 || clock < slamAllowedAt || !(weight * speed * speed >= SlamEnergy * HullFactor)) return false;
             slamAllowedAt = clock + 10;
             return OpenLeak();
         }
@@ -113,7 +116,7 @@ namespace TradeWinds
         public void Pump(double dt, double clock)
         {
             if (Water <= 0) return;
-            Water = Math.Max(0, Water - PumpRate * dt); PumpedAt = clock;
+            Water = Math.Max(0, Water - PumpRate * PumpFactor * dt); PumpedAt = clock;
         }
 
         // Motion of an unlashed crate across a tilted deck. gx/gz: gravity along the deck, m/s².

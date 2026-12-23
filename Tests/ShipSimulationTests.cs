@@ -174,7 +174,7 @@ internal static class ShipSimulationTests
         Run("Perfect delivery pays the full reward", delegate {
             var trade = new TradeVoyage(); Expect(trade.Take(0, 1, 50) && !trade.Take(0, 0, 50), "Take rules");
             Expect(!trade.Deliver(0, All(), 100) && trade.Deliver(1, All(), 100), "Wrong port rules");
-            Expect(trade.Result.net == TradeVoyage.Offer(0, 1).Reward && trade.Money == 100 + trade.Result.net && trade.Active == null, "Payment " + trade.Money);
+            Expect(trade.Result.net == 240 && trade.Money == 100 + trade.Result.net && trade.Active == null, "Payment " + trade.Money);
             Expect(!trade.Deliver(1, All(), 100), "Paid twice");
         });
         Run("Spoilage, impacts, delay and missing crates reduce payment", delegate {
@@ -198,7 +198,7 @@ internal static class ShipSimulationTests
                 var terms = TradeVoyage.Contracts[i];
                 Expect(terms.Count <= TradeVoyage.MaxCrates && terms.Origin == i / TradeVoyage.ContractsPerPort && terms.Destination != terms.Origin, "Terms " + i);
                 var trade = new TradeVoyage(); trade.Take(terms.Origin, i % TradeVoyage.ContractsPerPort, 0); trade.Deliver(terms.Destination, All(), terms.Seconds);
-                Expect(trade.Result.net > terms.Reward / 2 && !trade.Result.late, "Unprofitable " + i);
+                Expect(trade.Result.net > terms.Good.Price * terms.Count / 2 && !trade.Result.late, "Unprofitable " + i);
             }
         });
         Run("Trade snapshot reproduces the settlement", delegate {
@@ -306,6 +306,48 @@ internal static class ShipSimulationTests
             var a = new ShipSnapshot { heading = 350, x = 0, anchored = true, berth = -1 }; var b = new ShipSnapshot { heading = 10, x = 4, berth = -1 };
             var middle = ShipSnapshot.Lerp(a, b, 0.5);
             Expect(Math.Abs(middle.heading % 360) < 1e-9 && middle.x == 2 && middle.anchored && !ShipSnapshot.Lerp(a, b, 1).anchored, "Blend " + middle.heading);
+        });
+        Run("Repeating one route floods its market, others recover", delegate {
+            var trade = new TradeVoyage(3); int first = trade.PriceOf(1); Expect(first == 80 && trade.Shortage == -1, "Starting market");
+            for (int i = 0; i < 3; i++) { trade.Take(0, 1, 0); trade.Deliver(1, All(), 0); Expect(trade.Shortage >= 0 && trade.Shortage != 1, "Shortage of what was just sold"); }
+            int flooded = trade.PriceOf(1); Expect(flooded < 60, "Price stayed " + flooded);
+            for (int i = 0; i < 20; i++) { trade.Take(0, 1, 0); trade.Deliver(1, All(), 0); }
+            Expect(trade.PriceOf(1) == 40, "Price fell through the floor");
+            for (int i = 0; i < 6; i++) { trade.Take(1, 0, 0); trade.Abandon(0); }
+            Expect(trade.PriceOf(1) >= 78, "Market never recovered " + trade.PriceOf(1));
+        });
+        Run("Agreed price does not change during the voyage", delegate {
+            var trade = new TradeVoyage(3); trade.Take(0, 1, 0); trade.Deliver(1, All(), 0);
+            int slot = trade.Shortage % 3, port = trade.Shortage / 3; int price = trade.PriceOf(trade.Shortage);
+            Expect(price > TradeVoyage.Offer(port, slot).Good.Price, "Shortage pays no extra");
+            trade.Take(port, slot, 0); trade.Deliver(1 - port, All(), 0);
+            Expect(trade.Result.gross == price * TradeVoyage.Offer(port, slot).Count, "Paid a different price");
+        });
+        Run("Upgrades cost money, have limits and work", delegate {
+            var trade = new TradeVoyage(); Expect(!trade.Buy(TradeVoyage.Sails) && trade.Buy(TradeVoyage.IceBox) && trade.Money == 0, "Purchase rules");
+            trade.Take(0, 0, 0); Expect(Math.Abs(trade.Condition(0, 100) - 0.92) < 1e-9 && !trade.Buy(0), "Ice box or mid-contract purchase"); trade.Abandon(0);
+            var save = trade.CaptureCampaign(); save.money = 5000; trade.RestoreCampaign(save);
+            for (int i = 0; i < 4; i++) for (int n = 0; n < 5; n++) trade.Buy(i);
+            Expect(trade.Level(0) == 3 && trade.Level(3) == 3 && trade.UpgradePrice(2) == -1 && trade.Money == 5000 - 950 - 760 - 650 - 550, "Totals " + trade.Money);
+            var storm = new StormVoyage(4); storm.PumpFactor = trade.PumpFactor;
+            for (int i = 1; i < 2500; i++) storm.Step(0.02, i * 0.02, 1, true, 1);
+            double water = storm.Water; storm.Pump(1, 50); Expect(water > 0 && (storm.Water == 0 || Math.Abs(water - storm.Water - StormVoyage.PumpRate * 2.2) < 1e-9), "Pump upgrade ignored");
+        });
+        Run("Stronger hull springs fewer leaks", delegate {
+            int[] opened = new int[2];
+            for (int seed = 0; seed < 100; seed++) for (int n = 0; n < 2; n++) {
+                var storm = new StormVoyage(seed) { HullFactor = n == 0 ? 1 : 2.05 };
+                for (int i = 1; i < 4500; i++) { storm.Step(0.02, i * 0.02, 0.7, true, 1); for (int leak = 0; leak < 4; leak++) if (storm.Leak(leak) > 0) { opened[n]++; storm.Repair(leak, 9); } }
+            }
+            Expect(opened[1] < opened[0] * 0.65 && opened[1] > 0, "Leaks " + opened[0] + " -> " + opened[1]);
+        });
+        Run("Campaign survives a restart, damaged saves are refused", delegate {
+            var trade = new TradeVoyage(3); trade.Take(0, 1, 0); trade.Deliver(1, All(), 0); trade.Buy(TradeVoyage.Pump); trade.Take(1, 2, 0);
+            var loaded = new TradeVoyage(8); loaded.RestoreCampaign(trade.CaptureCampaign());
+            Expect(loaded.Money == trade.Money && loaded.Level(TradeVoyage.Pump) == 1 && loaded.Active == null && loaded.PriceOf(1) == trade.PriceOf(1) && loaded.Shortage == trade.Shortage, "Progress lost");
+            var bad = new CampaignSave[4]; for (int i = 0; i < 4; i++) bad[i] = trade.CaptureCampaign();
+            bad[0].version = 99; bad[1].levels = null; bad[2].levels[0] = 50; bad[3].demand[2] = double.NaN;
+            foreach (var save in bad) { bool rejected = false; try { loaded.RestoreCampaign(save); } catch (ArgumentException) { rejected = true; } Expect(rejected && loaded.Money == trade.Money, "Damaged save accepted"); }
         });
         Run("Invalid timestep and commands are rejected", delegate {
             foreach (double dt in new[] { 0, -1, 0.2, double.NaN, double.PositiveInfinity }) {

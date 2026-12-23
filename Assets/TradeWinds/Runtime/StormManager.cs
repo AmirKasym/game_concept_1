@@ -61,9 +61,10 @@ namespace TradeWinds
             if (ship == null || ship.State == null) return;
             if (!ship.Paused) // Clients keep the ship paused and receive snapshots instead.
             {
+                State.HullFactor = trade.State.HullFactor; State.PumpFactor = trade.State.PumpFactor;
                 int contract = trade.State.Active == null ? -1 : trade.State.Serial;
                 if (State.Step(Time.fixedDeltaTime, Clock, ship.State.Sail, ship.State.Mooring == MooringPhase.None, contract)) WashCrateOverboard();
-                ship.State.SpeedFactor = State.SpeedFactor(Clock);
+                ship.State.SpeedFactor = State.SpeedFactor(Clock) * trade.State.SailFactor;
             }
             ship.StormSea = Mathf.Max(ship.SeaStrength, Mathf.Lerp(ship.SeaStrength, StormSea, Level));
         }

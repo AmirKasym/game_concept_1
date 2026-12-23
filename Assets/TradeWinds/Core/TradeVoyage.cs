@@ -19,13 +19,30 @@ namespace TradeWinds
         public readonly TradeGood Good;
         public TradeContract(int origin, int destination, TradeGood good, int count, int seconds)
         { Origin = origin; Destination = destination; Good = good; Count = count; Seconds = seconds; }
-        public int Reward { get { return Good.Price * Count; } }
+    }
+
+    public sealed class ShipUpgrade
+    {
+        public readonly string Name, Effect;
+        public readonly int[] Prices;
+        public ShipUpgrade(string name, string effect, params int[] prices) { Name = name; Effect = effect; Prices = prices; }
+    }
+
+    // What survives between voyages and launches. An unfinished contract does not.
+    [Serializable]
+    public struct CampaignSave
+    {
+        public int version, money, shortage;
+        public int[] levels;
+        public double[] demand;
     }
 
     [Serializable]
     public struct TradeSnapshot
     {
-        public int money, contract, serial;
+        public int money, contract, serial, price, shortage;
+        public int[] levels;
+        public double[] demand;
         public double takenAt;
         public double[] impactLoss;
         public TradeResult result;
@@ -60,8 +77,22 @@ namespace TradeWinds
             new TradeContract(1, 0, Iron, 6, 480)
         };
 
+        public const int SaveVersion = 1, Sails = 0, Hull = 1, Pump = 2, IceBox = 3;
+        public static readonly ShipUpgrade[] Upgrades = {
+            new ShipUpgrade("Паруса", "скорость +10%", 150, 300, 500),
+            new ShipUpgrade("Обшивка", "течи на 35% реже", 120, 240, 400),
+            new ShipUpgrade("Помпа", "откачивает на 40% быстрее", 100, 200, 350),
+            new ShipUpgrade("Ледник", "рыба и фрукты портятся на 20% медленнее", 100, 200, 350)
+        };
+        // Demand for each contract's goods at its destination: 1 is normal.
+        public const double DemandPerCrate = 0.07, LowestDemand = 0.5, Recovery = 0.4, ShortageFactor = 1.5;
+
         private readonly double[] impactLoss = new double[MaxCrates];
-        private int contract;
+        private readonly double[] demand = new double[Contracts.Length];
+        private readonly int[] levels = new int[Upgrades.Length];
+        private readonly Random random;
+        private int contract, price;
+        public int Shortage { get; private set; } // Contract index paid extra, or -1.
         public int Money { get; private set; }
         public double TakenAt { get; private set; }
         public int Serial { get; private set; } // Grows with every take, finish and reset.
@@ -69,13 +100,76 @@ namespace TradeWinds
         public bool HasResult { get { return Result.contract >= 0; } }
         public TradeContract Active { get { return contract < 0 ? null : Contracts[contract]; } }
 
-        public TradeVoyage() { Reset(); }
+        public TradeVoyage(int seed = 1) { random = new Random(seed); Reset(); }
 
         public void Reset()
         {
             Money = StartingMoney; contract = -1; TakenAt = 0; Serial++;
             Result = new TradeResult { contract = -1 };
-            Array.Clear(impactLoss, 0, MaxCrates);
+            Array.Clear(impactLoss, 0, MaxCrates); Array.Clear(levels, 0, levels.Length);
+            for (int i = 0; i < demand.Length; i++) demand[i] = 1;
+            Shortage = -1; price = 0;
+        }
+
+        public int Level(int upgrade) { return levels[upgrade]; }
+        public double SailFactor { get { return 1 + 0.1 * levels[Sails]; } }
+        public double HullFactor { get { return 1 + 0.35 * levels[Hull]; } }
+        public double PumpFactor { get { return 1 + 0.4 * levels[Pump]; } }
+        private double SpoilageFactor { get { return 1 - 0.2 * levels[IceBox]; } }
+
+        // Next level's price, or -1 when fully upgraded.
+        public int UpgradePrice(int upgrade)
+        { return levels[upgrade] < Upgrades[upgrade].Prices.Length ? Upgrades[upgrade].Prices[levels[upgrade]] : -1; }
+
+        // Between contracts only, so terms never change in the middle of a voyage.
+        public bool Buy(int upgrade)
+        {
+            if (Active != null || upgrade < 0 || upgrade >= Upgrades.Length) return false;
+            int cost = UpgradePrice(upgrade);
+            if (cost < 0 || cost > Money) return false;
+            Money -= cost; levels[upgrade]++; return true;
+        }
+
+        public double Demand(int index) { return demand[index] * (index == Shortage ? ShortageFactor : 1); }
+        // Price per crate today; fixed for the crew when they take the contract.
+        public int PriceOf(int index) { return Math.Max(1, (int)Math.Round(Contracts[index].Good.Price * Demand(index))); }
+        public int CratePrice { get { return price; } }
+
+        private void MoveMarket(int sold, int delivered)
+        {
+            for (int i = 0; i < demand.Length; i++)
+                if (i == sold) demand[i] = Math.Max(LowestDemand, demand[i] - DemandPerCrate * delivered);
+                else demand[i] += (1 - demand[i]) * Recovery;
+            Shortage = random.Next(demand.Length - 1); // Somebody always runs short of something else.
+            if (Shortage >= sold) Shortage++;
+        }
+
+        public CampaignSave CaptureCampaign()
+        {
+            return new CampaignSave { version = SaveVersion, money = Money, shortage = Shortage,
+                levels = (int[])levels.Clone(), demand = (double[])demand.Clone() };
+        }
+
+        public void RestoreCampaign(CampaignSave save)
+        {
+            if (save.version != SaveVersion || save.money < 0) throw new ArgumentException("Unsupported campaign save");
+            Check(save.levels, save.demand, save.shortage);
+            Reset();
+            Money = save.money; Apply(save.levels, save.demand, save.shortage);
+        }
+
+        private static void Check(int[] savedLevels, double[] savedDemand, int shortage)
+        {
+            bool valid = savedLevels != null && savedLevels.Length == Upgrades.Length && savedDemand != null
+                && savedDemand.Length == Contracts.Length && shortage >= -1 && shortage < Contracts.Length;
+            for (int i = 0; valid && i < savedLevels.Length; i++) valid = savedLevels[i] >= 0 && savedLevels[i] <= Upgrades[i].Prices.Length;
+            for (int i = 0; valid && i < savedDemand.Length; i++) valid = savedDemand[i] >= LowestDemand && savedDemand[i] <= 1;
+            if (!valid) throw new ArgumentException("Invalid market or upgrades");
+        }
+
+        private void Apply(int[] savedLevels, double[] savedDemand, int shortage)
+        {
+            Array.Copy(savedLevels, levels, levels.Length); Array.Copy(savedDemand, demand, demand.Length); Shortage = shortage;
         }
 
         public static TradeContract Offer(int port, int slot) { return Contracts[port * ContractsPerPort + slot]; }
@@ -83,7 +177,7 @@ namespace TradeWinds
         public bool Take(int port, int slot, double clock)
         {
             if (Active != null || port < 0 || port >= Ports.Length || slot < 0 || slot >= ContractsPerPort) return false;
-            contract = port * ContractsPerPort + slot; TakenAt = clock; Serial++;
+            contract = port * ContractsPerPort + slot; price = PriceOf(contract); TakenAt = clock; Serial++;
             Result = new TradeResult { contract = -1 };
             Array.Clear(impactLoss, 0, MaxCrates);
             return true;
@@ -100,7 +194,7 @@ namespace TradeWinds
         public double Condition(int crate, double clock)
         {
             if (Active == null || crate < 0 || crate >= Active.Count) return 0;
-            return Math.Max(0, 1 - impactLoss[crate] - Math.Max(0, clock - TakenAt) * Active.Good.Spoilage);
+            return Math.Max(0, 1 - impactLoss[crate] - Math.Max(0, clock - TakenAt) * Active.Good.Spoilage * SpoilageFactor);
         }
 
         // Closes the contract with whatever stands on the destination pier.
@@ -122,22 +216,24 @@ namespace TradeWinds
         {
             var terms = Active; int delivered = 0; double value = 0;
             for (int i = 0; i < terms.Count && i < ashore.Length; i++)
-                if (ashore[i]) { delivered++; value += terms.Good.Price * Condition(i, clock); }
-            int gross = delivered * terms.Good.Price, worth = (int)Math.Round(value);
+                if (ashore[i]) { delivered++; value += price * Condition(i, clock); }
+            int gross = delivered * price, worth = (int)Math.Round(value);
             bool late = TimeLeft(clock) < 0;
             int lateLoss = late ? (int)Math.Round(worth * LateShare) : 0;
-            int fine = (int)Math.Round((terms.Count - delivered) * terms.Good.Price * MissingShare);
+            int fine = (int)Math.Round((terms.Count - delivered) * price * MissingShare);
             int net = worth - lateLoss - fine;
             Result = new TradeResult { contract = contract, delivered = delivered, gross = gross, damageLoss = gross - worth,
                 lateLoss = lateLoss, missingFine = fine, net = net, finishedAt = clock, late = late };
             Money = Math.Max(0, Money + net); // A bad voyage empties the purse but never ends the game.
+            MoveMarket(contract, delivered);
             contract = -1; Serial++;
         }
 
         public TradeSnapshot Capture()
         {
             return new TradeSnapshot { money = Money, contract = contract, serial = Serial, takenAt = TakenAt,
-                impactLoss = (double[])impactLoss.Clone(), result = Result };
+                impactLoss = (double[])impactLoss.Clone(), result = Result,
+                price = price, shortage = Shortage, levels = (int[])levels.Clone(), demand = (double[])demand.Clone() };
         }
 
         public void Restore(TradeSnapshot state)
@@ -145,6 +241,7 @@ namespace TradeWinds
             if (state.contract < -1 || state.contract >= Contracts.Length || state.result.contract < -1
                 || state.result.contract >= Contracts.Length || state.impactLoss == null || state.impactLoss.Length != MaxCrates
                 || double.IsNaN(state.takenAt) || double.IsInfinity(state.takenAt)) throw new ArgumentException("Invalid trade snapshot");
+            Check(state.levels, state.demand, state.shortage); Apply(state.levels, state.demand, state.shortage); price = state.price;
             Money = state.money; contract = state.contract; Serial = state.serial; TakenAt = state.takenAt; Result = state.result;
             Array.Copy(state.impactLoss, impactLoss, MaxCrates);
         }

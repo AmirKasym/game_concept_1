@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace TradeWinds
@@ -13,9 +12,9 @@ namespace TradeWinds
         private static readonly Color[] GoodColors = {
             new Color(0.35f, 0.5f, 0.62f), new Color(0.62f, 0.8f, 0.78f), new Color(0.24f, 0.25f, 0.28f),
             new Color(0.82f, 0.48f, 0.2f), new Color(0.62f, 0.8f, 0.78f), new Color(0.24f, 0.25f, 0.28f) };
-        public TradeVoyage State { get; private set; } = new TradeVoyage();
+        public TradeVoyage State { get; private set; } = new TradeVoyage(Environment.TickCount);
         public double Clock { get { return ship.State.Clock; } }
-        private readonly List<ContractBoard> boards = new List<ContractBoard>();
+        private CampaignSave campaign; // This player's own progress; a joined host's never replaces it.
         private readonly bool[] ashore = new bool[TradeVoyage.MaxCrates];
         private ShipController ship;
         private PickableItem[] items, originals;
@@ -25,10 +24,10 @@ namespace TradeWinds
         {
             ship = owner; items = cargo; originals = (PickableItem[])cargo.Clone();
             foreach (var item in originals) item.Struck += Struck;
-            StoreCrates();
+            if (!CampaignStore.TryLoad(out campaign)) campaign = State.CaptureCampaign();
+            ResetTrade();
         }
 
-        public void AddBoard(ContractBoard board) { boards.Add(board); }
         public PickableItem Crate(int index) { return items[FirstCrateId + index]; }
         public int IndexOf(PickableItem item)
         {
@@ -36,11 +35,15 @@ namespace TradeWinds
             return State.Active != null && index >= 0 && index < State.Active.Count ? index : -1;
         }
 
-        public void ResetTrade() { StoreCrates(); State.Reset(); }
+        // Cancels the current contract and returns to this player's last saved progress.
+        public void ResetTrade() { StoreCrates(); State.RestoreCampaign(campaign); }
+        public void NewCampaign() { StoreCrates(); State.Reset(); Save(); }
+        private void Save() { campaign = State.CaptureCampaign(); CampaignStore.Write(campaign); }
 
         public void Choose(ContractBoard board, int choice)
         {
-            if (choice == AbandonChoice) { if (State.Abandon(Clock)) StoreCrates(); return; }
+            if (board.Shipyard) { if (State.Buy(choice - 1)) Save(); return; }
+            if (choice == AbandonChoice) { if (State.Abandon(Clock)) { StoreCrates(); Save(); } return; }
             if (!State.Take(board.Port, choice - 1, Clock)) return;
             Label();
             for (int i = 0; i < State.Active.Count; i++) Crate(i).Unstore(board.CratePosition(i), board.CrateRotation);
@@ -48,8 +51,9 @@ namespace TradeWinds
 
         public void Deliver(ContractBoard board)
         {
+            if (board.Shipyard) return;
             CountAshore(board);
-            if (State.Deliver(board.Port, ashore, Clock)) StoreCrates();
+            if (State.Deliver(board.Port, ashore, Clock)) { StoreCrates(); Save(); }
         }
 
         public int CountAshore(ContractBoard board)

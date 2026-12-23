@@ -219,7 +219,7 @@ namespace TradeWinds
         {
             var actor = player.OfflineActor; var ship = actor.HomeShip;
             var trade = FindFirstObjectByType<TradeManager>(); var storm = FindFirstObjectByType<StormManager>();
-            var board = Array.Find(FindObjectsByType<ContractBoard>(FindObjectsSortMode.None), value => value.Port == 0);
+            var board = Array.Find(FindObjectsByType<ContractBoard>(FindObjectsSortMode.None), value => value.Port == 0 && !value.Shipyard);
             yield return Keys(1);
             trade.Choose(board, 3); // Iron: the heaviest loose load.
             for (int i = 0; i < trade.State.Active.Count; i++)
@@ -265,7 +265,8 @@ namespace TradeWinds
         private IEnumerator RunTrade()
         {
             var actor = player.OfflineActor; var trade = FindFirstObjectByType<TradeManager>();
-            var boards = FindObjectsByType<ContractBoard>(FindObjectsSortMode.None);
+            var allBoards = FindObjectsByType<ContractBoard>(FindObjectsSortMode.None);
+            var boards = Array.FindAll(allBoards, value => !value.Shipyard);
             yield return Keys(1);
             for (int port = 0; port < 2; port++)
             {
@@ -285,6 +286,11 @@ namespace TradeWinds
                 Check(trade.State.HasResult && trade.State.Result.delivered == count && trade.State.Money > money, label + "delivery paid, money " + money + " -> " + trade.State.Money);
                 Check(trade.Crate(0).State == CargoState.Stored, label + "delivered crates leave the pier");
                 yield return Capture("trade-result-" + port + ".png");
+                var yard = Array.Find(allBoards, value => value.Shipyard && value.Port == to.Port);
+                int before = trade.State.Money; int cost = trade.State.UpgradePrice(TradeVoyage.Pump);
+                yield return StandAt(actor, yard); yield return Keys(0.15f, Key.Digit3); yield return Keys(0.3f);
+                Check(trade.State.Level(TradeVoyage.Pump) == port + 1 && trade.State.Money == before - cost, label + "shipyard sells an upgrade");
+                yield return Capture("shipyard-" + port + ".png");
             }
             Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": trade failures=" + systemFailures + "\n" + systemResults);
         }

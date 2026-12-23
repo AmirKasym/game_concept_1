@@ -106,7 +106,7 @@ namespace TradeWinds
             rideRotation = Quaternion.Slerp(rideRotation, Attachment.Value.localRotation, follow);
             transform.SetPositionAndRotation(hull.TransformPoint(ridePosition), hull.rotation * rideRotation);
         }
-        private void Changed(CargoAttachment before, CargoAttachment after) 
+        private void Changed(CargoAttachment before, CargoAttachment after)
         {
             // Riding crates change every tick; only a new state needs reattaching.
             if (!IsServer && (before.state != after.state || after.state == CargoState.Secured)) Apply(after);

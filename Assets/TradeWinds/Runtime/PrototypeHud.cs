@@ -19,7 +19,7 @@ namespace TradeWinds
         private float originalScale, originalShadows;
         private readonly RaycastHit[] hits = new RaycastHit[32];
         private string prompt = "", helmHint = "", heading = "000", speed = "0.0";
-        private float nextTextUpdate;
+        private float nextTextUpdate, confirmUntil;
 
         public void Initialize(ShipController controller, DeckPlayer deckPlayer, TradeManager tradeManager, StormManager stormManager)
         {
@@ -93,17 +93,33 @@ namespace TradeWinds
                 + "\nВ казне:   " + state.Money;
         }
 
+        private string DescribeShipyard()
+        {
+            var state = trade.State; string text = "";
+            for (int i = 0; i < TradeVoyage.Upgrades.Length; i++)
+            {
+                var upgrade = TradeVoyage.Upgrades[i]; int cost = state.UpgradePrice(i);
+                text += "[" + (i + 1) + "]  " + upgrade.Name + "  " + state.Level(i) + "/" + upgrade.Prices.Length + "   "
+                    + (cost < 0 ? "готово" : cost + " монет" + (cost > state.Money ? " (не хватает " + (cost - state.Money) + ")" : ""))
+                    + "\n       " + upgrade.Effect + "\n";
+            }
+            return text + (state.Active != null ? "\nСначала закройте контракт" : "\nНажмите цифру, чтобы купить. В казне: " + state.Money);
+        }
+
         private string DescribeBoard()
         {
+            if (board.Shipyard) return DescribeShipyard();
             var terms = trade.State.Active; string text = "";
             if (terms == null)
             {
                 for (int i = 0; i < TradeVoyage.ContractsPerPort; i++)
                 {
-                    var offer = TradeVoyage.Offer(board.Port, i);
+                    var offer = TradeVoyage.Offer(board.Port, i); int index = board.Port * TradeVoyage.ContractsPerPort + i;
+                    double demand = trade.State.Demand(index);
+                    string market = trade.State.Shortage == index ? "   ДЕФИЦИТ" : demand < 0.9 ? "   рынок насыщен" : "";
                     text += "[" + (i + 1) + "]  " + offer.Good.Name + " ×" + offer.Count + " → " + TradeVoyage.Ports[offer.Destination]
-                        + "   " + offer.Reward + " монет,  " + Minutes(offer.Seconds)
-                        + "\n       " + offer.Good.Trait + ", ящик " + offer.Good.Weight.ToString("0") + " кг\n";
+                        + "   " + trade.State.PriceOf(index) * offer.Count + " монет,  " + Minutes(offer.Seconds)
+                        + "\n       " + offer.Good.Trait + ", ящик " + offer.Good.Weight.ToString("0") + " кг" + market + "\n";
                 }
                 return text + "\nНажмите цифру, чтобы взять контракт";
             }
@@ -115,7 +131,7 @@ namespace TradeWinds
                     : count < terms.Count ? "[E]  Сдать только это. За остальное — штраф." : "[E]  Сдать груз") + "\n";
             }
             else text += "Погрузите ящики и отвезите их в порт назначения.\n";
-            return text + "\n[4]  Отказаться от контракта: штраф " + System.Math.Round(terms.Reward * TradeVoyage.MissingShare);
+            return text + "\n[4]  Отказаться от контракта: штраф " + System.Math.Round(terms.Count * trade.State.CratePrice * TradeVoyage.MissingShare);
         }
 
         private static string Minutes(double seconds) { int value = (int)seconds; return value / 60 + ":" + (value % 60).ToString("00"); }
@@ -146,7 +162,7 @@ namespace TradeWinds
                     GUI.Label(new Rect(38, 30, 380, 90), stormText, label);
                 }
                 if (action.Length > 0) GUI.Label(new Rect(320, 424, 640, 40), action, promptStyle);
-                if (board != null) Panel("ДОСКА КОНТРАКТОВ: " + TradeVoyage.Ports[board.Port], boardText, new Rect(330, 400, 620, 230));
+                if (board != null) Panel((board.Shipyard ? "ВЕРФЬ: " : "ДОСКА КОНТРАКТОВ: ") + TradeVoyage.Ports[board.Port], boardText, new Rect(330, 382, 620, 272));
                 if (resultText.Length > 0) Panel("РЕЙС ЗАВЕРШЁН", resultText, new Rect(440, 110, 400, 270));
                 if (prompt.Length > 0) GUI.Label(new Rect(320, 384, 640, 54), "Нажмите [E], чтобы " + prompt, promptStyle);
             }
@@ -165,7 +181,7 @@ namespace TradeWinds
             GUI.Label(new Rect(32, 82, 800, 28), player.Session.Active ? "Сетевая игра продолжается" : "Первый рейс", muted);
             GUI.Label(new Rect(32, 144, 360, 32), "Управление", title);
             GUI.Label(new Rect(32, 194, 365, 430),
-                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие, положить ящик\nЛКМ   Бросить ящик\nQ   Привязать / отвязать груз\nE удерживать   Помпа, заделать течь\n1–4 у доски   Контракты\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
+                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие, положить ящик\nЛКМ   Бросить ящик\nQ   Привязать / отвязать груз\nE удерживать   Помпа, заделать течь\n1–4 у доски   Контракты, верфь\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
             GUI.Label(new Rect(435, 144, 420, 32), "Настройки", title);
             GUI.Label(new Rect(435, 200, 420, 24), "Чувствительность мыши", label);
             player.Sensitivity = GUI.HorizontalSlider(new Rect(435, 238, 390, 20), player.Sensitivity, 0.04f, 0.3f);
@@ -177,6 +193,15 @@ namespace TradeWinds
                 if (pipeline != null) { pipeline.renderScale = lowQuality ? 0.7f : originalScale; pipeline.shadowDistance = lowQuality ? 0 : originalShadows; }
             }
             if (GUI.Button(new Rect(435, 432, 390, 42), ship.SeaStrength < 1 ? "Море: спокойное" : "Море: сильная качка", button)) ship.SeaStrength = ship.SeaStrength < 1 ? 1.6f : 0.6f;
+            if (!player.Session.Active || player.Session.IsHost)
+            {
+                bool confirming = Time.unscaledTime < confirmUntil;
+                if (GUI.Button(new Rect(435, 494, 390, 42), confirming ? "Точно? Деньги и улучшения пропадут" : "Новая кампания", button))
+                {
+                    if (confirming) trade.NewCampaign();
+                    confirmUntil = confirming ? 0 : Time.unscaledTime + 4;
+                }
+            }
             if (GUI.Button(new Rect(435, 620, 390, 48), "Продолжить", button)) player.SetPaused(false);
             player.Session.DrawLobbyGUI();
         }
