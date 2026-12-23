@@ -27,6 +27,7 @@ namespace TradeWinds
     public sealed class VoyageSnapshot
     {
         public ShipSnapshot ship;
+        public float seaStrength;
         public CrewPose[] crew;
         public Vector3 cargo;
         public long carrier = -1;
@@ -89,7 +90,7 @@ namespace TradeWinds
             network.NetworkConfig.NetworkTransport = transport;
             network.NetworkConfig.EnableSceneManagement = false;
             network.NetworkConfig.ConnectionApproval = true;
-            network.NetworkConfig.ProtocolVersion = 4;
+            network.NetworkConfig.ProtocolVersion = 5;
             network.NetworkConfig.TickRate = 20;
             network.AddNetworkPrefab(Resources.Load<GameObject>("NetworkCargo"));
             network.ConnectionApprovalCallback = Approve;
@@ -244,7 +245,7 @@ namespace TradeWinds
                 }
                 var cargoPoses = new CargoPose[items.Length];
                 for (int i = 0; i < items.Length; i++) cargoPoses[i] = items[i].Capture();
-                var snapshot = new VoyageSnapshot { ship = ship.State.Capture(), crew = poses, cargo = items[0].transform.position,
+                var snapshot = new VoyageSnapshot { ship = ship.State.Capture(), seaStrength = ship.SeaStrength, crew = poses, cargo = items[0].transform.position,
                     carrier = cargoPoses[0].carrier, items = cargoPoses };
                 Present(snapshot);
                 foreach (ulong id in network.ConnectedClientsIds)
@@ -299,7 +300,9 @@ namespace TradeWinds
                 reader.ReadValueSafe(out string json);
                 var snapshot = JsonUtility.FromJson<VoyageSnapshot>(json);
                 if (snapshot == null || snapshot.crew == null || snapshot.crew.Length > 4 || snapshot.items == null || snapshot.items.Length != items.Length) return;
+                if (!Finite(snapshot.seaStrength)) return;
                 ship.State.Restore(snapshot.ship);
+                ship.SeaStrength = Mathf.Clamp(snapshot.seaStrength, 0, 2);
                 Present(snapshot);
             }
             catch (Exception) { Debug.LogWarning("Rejected malformed voyage snapshot."); }

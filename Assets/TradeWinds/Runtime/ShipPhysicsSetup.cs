@@ -33,8 +33,9 @@ namespace TradeWinds
             ladder.gameObject.AddComponent<LadderInteraction>().Configure(ship);
             for (int i = 0; i < 8; i++) MakeBox("Ladder rung", ladder.transform, new Vector3(0, 0.4f + i * 0.32f, 0), new Vector3(1.1f, 0.1f, 0.12f), material, new Color(0.76f, 0.55f, 0.25f), false);
             foreach (int side in new[] { -1, 1 }) MakeBox("Ladder rail", ladder.transform, new Vector3(side * 0.55f, 1.65f, 0), new Vector3(0.12f, 2.9f, 0.15f), material, new Color(0.42f, 0.27f, 0.14f), false);
-            MakeBox("Starter landing pier", world, new Vector3(0, 0.25f, -13.5f), new Vector3(5, 0.5f, 9), material, new Color(0.47f, 0.32f, 0.2f), true);
-            MakeBox("Walkable shore", world, new Vector3(0, 0, -26), new Vector3(20, 1, 18), material, new Color(0.39f, 0.48f, 0.29f), true);
+            var pier = MakeBox("Starter landing pier", world, new Vector3(0, 0.25f, -13.5f), new Vector3(5, 0.5f, 9), material, new Color(0.47f, 0.32f, 0.2f), true);
+            var shore = MakeBox("Walkable shore", world, new Vector3(0, 0, -26), new Vector3(20, 1, 18), material, new Color(0.39f, 0.48f, 0.29f), true);
+            ship.AddShore(pier.transform); ship.AddShore(shore.transform); // Rowing astern must not pass through them.
             for (int i = 0; i < 5; i++)
                 foreach (int side in new[] { -1, 1 }) MakeBox("Pier post", world, new Vector3(side * 2.2f, -0.2f, -10 - i * 1.6f), new Vector3(0.3f, 2.2f, 0.3f), material, new Color(0.3f, 0.21f, 0.12f), true);
 
@@ -52,7 +53,7 @@ namespace TradeWinds
             return items.ToArray();
         }
 
-        private static GameObject MakeBox(string title, Transform parent, Vector3 position, Vector3 scale, Material material, Color color, bool collision)
+        internal static GameObject MakeBox(string title, Transform parent, Vector3 position, Vector3 scale, Material material, Color color, bool collision)
         {
             var item = GameObject.CreatePrimitive(PrimitiveType.Cube); item.name = title;
             item.transform.SetParent(parent, false); item.transform.localPosition = position; item.transform.localScale = scale;

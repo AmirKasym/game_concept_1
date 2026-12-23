@@ -27,11 +27,11 @@ public static class CoastValidation
             var contact = colliders.First(c => c.bounds.min.y < 1.5f && c.bounds.max.y > .4f).bounds.center;
             ship.State.Restore(new ShipSnapshot { x=contact.x,z=contact.z,speed=3,sail=.5,anchored=false });
             ship.SendMessage("FixedUpdate");
-            if (!ship.State.Anchored || ship.State.Speed != 0) throw new Exception("Ship failed to stop at " + island.name);
+            if (!ship.State.Blocked || ship.State.Speed != 0) throw new Exception("Ship failed to stop at " + island.name);
             var bounds = colliders[0].bounds; foreach(var c in colliders) bounds.Encapsulate(c.bounds);
             ship.State.Restore(new ShipSnapshot { x=bounds.center.x,z=bounds.min.z-20,speed=3,sail=.5,anchored=false });
             ship.SendMessage("FixedUpdate");
-            if (ship.State.Anchored) throw new Exception("Seaward approach blocked at " + island.name);
+            if (ship.State.Blocked) throw new Exception("Seaward approach blocked at " + island.name);
             result += "PASS " + island.name + ": hull stops at solid shore; seaward approach remains open.\n";
         }
         File.WriteAllText("TestResults/FirstVoyageIntegration/coast.txt", result);

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace TradeWinds
@@ -13,12 +14,15 @@ namespace TradeWinds
         public ShipActor Helmsman { get; private set; }
         private Vector3 linearVelocity, angularVelocity;
         private bool hasPreviousPose;
-        public string Notice { get; private set; } = "Подойдите к штурвалу и нажмите E.";
         [SerializeField] private Transform wheel;
         [SerializeField] private Transform sail;
         [SerializeField] private Vector3[] islands;
         [SerializeField] private Transform[] detailedIslandRoots = System.Array.Empty<Transform>();
+        private readonly List<Transform> extraShores = new List<Transform>();
         private readonly Collider[] shoreHits = new Collider[64];
+
+        public IReadOnlyList<Transform> IslandRoots { get { return detailedIslandRoots; } }
+        public void AddShore(Transform shore) { extraShores.Add(shore); }
 
         private void Awake() { State = new ShipSimulation(); }
 
@@ -34,39 +38,37 @@ namespace TradeWinds
         {
             if (State == null) return;
             if (Paused) { UpdatePresentation(); Physics.SyncTransforms(); return; }
-            double x = State.X, z = State.Z;
+            double x = State.X, z = State.Z, previousHeading = State.Heading;
             State.Step(Time.fixedDeltaTime, Steering, SailChange);
-            if (TouchesDetailedShore())
-            {
-                State.StopAtObstacle(x, z);
-                Notice = "Берег или причал впереди. Разверните корабль для подхода.";
-            }
+            // Mooring follows a path that is clear by construction.
+            if (State.Mooring != MooringPhase.None) { UpdatePresentation(); Physics.SyncTransforms(); return; }
+            if (TouchesDetailedShore()) State.StopAtObstacle(x, z, previousHeading);
             foreach (Vector3 island in islands)
             {
                 var delta = new Vector2((float)State.X - island.x, (float)State.Z - island.z);
                 if (delta.sqrMagnitude < (island.y + 11) * (island.y + 11))
                 {
-                    State.StopAtObstacle(x, z);
-                    Notice = "Мель! Пробный выход остановлен. R — вернуться в исходную точку.";
+                    State.StopAtObstacle(x, z, previousHeading);
                     break;
                 }
             }
-            if (State.X * State.X + State.Z * State.Z > 695 * 695)
-                Notice = "Край тестового моря. Развернитесь в сторону маяка.";
             UpdatePresentation();
             Physics.SyncTransforms();
         }
 
         private bool TouchesDetailedShore()
         {
-            if (detailedIslandRoots == null || detailedIslandRoots.Length == 0) return false;
             // Check the hull at the proposed pose. Ignore crew, cargo and the ship itself.
             var center = new Vector3((float)State.X, 1, (float)State.Z);
             int count = Physics.OverlapBoxNonAlloc(center, new Vector3(2.9f, .85f, 7.2f), shoreHits,
                 Quaternion.Euler(0, (float)State.Heading, 0), Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
+            {
                 foreach (var root in detailedIslandRoots)
                     if (root != null && shoreHits[i].transform.IsChildOf(root)) return true;
+                foreach (var root in extraShores)
+                    if (root != null && shoreHits[i].transform.IsChildOf(root)) return true;
+            }
             // A saturated query cannot establish that the next pose is clear.
             return count == shoreHits.Length;
         }
@@ -87,10 +89,31 @@ namespace TradeWinds
         public Vector3 GetPointVelocity(Vector3 point)
         { return linearVelocity + Vector3.Cross(angularVelocity, point - transform.position); }
 
+        // One key for everything that holds the ship: mooring lines beside a berth, anchor elsewhere.
         public void ToggleAnchor()
         {
-            State.ToggleAnchor();
-            Notice = State.Anchored ? "Якорь опущен. Корабль замедляется." : "Якорь поднят. W — поставить парус.";
+            if (State.Mooring == MooringPhase.Moored) State.CastOff();
+            else if (State.Mooring == MooringPhase.None && !State.TryMoor()) State.ToggleAnchor();
+        }
+
+        // Derived from replicated state, so host and clients read the same hint.
+        public string HelmHint
+        {
+            get
+            {
+                if (State.Mooring == MooringPhase.Approaching) return "Швартуемся…";
+                if (State.Mooring == MooringPhase.CastingOff) return "Отходим от причала…";
+                if (State.Mooring == MooringPhase.Moored) return "[B] Отдать швартовы";
+                int berth = State.NearbyBerth();
+                if (berth >= 0)
+                    return System.Math.Abs(State.Speed) <= ShipSimulation.MooringMaxSpeed
+                        ? "[B] Пришвартоваться: " + State.BerthAt(berth).name
+                        : "Причал рядом. Сбавьте ход: удерживайте [S]";
+                if (State.Anchored) return "[B] Поднять якорь";
+                if (State.Blocked) return "Дальше хода нет. Удерживайте [S], чтобы отойти назад";
+                if (State.Sail == 0 && State.Speed == 0) return "[W] Поставить парус   [S] Задний ход";
+                return "";
+            }
         }
 
         public void ResetVoyage()
@@ -98,7 +121,6 @@ namespace TradeWinds
             State.Reset();
             Helmsman = null; hasPreviousPose = false;
             Steering = SailChange = 0;
-            Notice = "Пробный выход начат заново.";
         }
 
         public void UpdatePresentation()
@@ -132,7 +154,7 @@ namespace TradeWinds
 
         private float Height(float x, float z, float t)
         {
-            return (float)ShipSimulation.WaveHeight(x, z, t, SeaStrength);
+            return (float)ShipSimulation.WaveHeight(x, z, t, SeaStrength * State.Sway);
         }
     }
 }

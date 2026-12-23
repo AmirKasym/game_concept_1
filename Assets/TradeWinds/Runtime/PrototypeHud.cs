@@ -13,7 +13,7 @@ namespace TradeWinds
         private UniversalRenderPipelineAsset pipeline;
         private float originalScale, originalShadows;
         private readonly RaycastHit[] hits = new RaycastHit[32];
-        private string prompt = "", heading = "000", speed = "0.0";
+        private string prompt = "", helmHint = "", heading = "000", speed = "0.0";
         private float nextTextUpdate;
 
         public void Initialize(ShipController controller, DeckPlayer deckPlayer)
@@ -26,7 +26,8 @@ namespace TradeWinds
         {
             if (player == null || Time.unscaledTime < nextTextUpdate) return;
             nextTextUpdate = Time.unscaledTime + 0.08f;
-            heading = ship.State.Heading.ToString("000"); speed = (ship.State.Speed * 1.944).ToString("0.0");
+            heading = ship.State.Heading.ToString("000"); speed = (System.Math.Abs(ship.State.Speed) * 1.944).ToString("0.0") + (ship.State.Speed < -0.05 && ship.State.Mooring == MooringPhase.None ? " уз назад" : " уз");
+            helmHint = player.AtHelm ? ship.HelmHint : "";
             prompt = "";
             if (player.Paused || player.ExternalView) return;
             var camera = player.View;
@@ -46,7 +47,12 @@ namespace TradeWinds
             else
             {
                 Fill(new Rect(24, 654, 220, 42), new Color(0.02f, 0.04f, 0.045f, 0.65f));
-                GUI.Label(new Rect(36, 664, 204, 24), heading + "°   |   " + speed + " уз", label);
+                GUI.Label(new Rect(36, 664, 204, 24), heading + "°   |   " + speed, label);
+                if (helmHint.Length > 0)
+                {
+                    Fill(new Rect(340, 610, 600, 36), new Color(0.02f, 0.04f, 0.045f, 0.65f));
+                    GUI.Label(new Rect(340, 610, 600, 36), helmHint, promptStyle);
+                }
                 if (prompt.Length > 0) GUI.Label(new Rect(320, 384, 640, 54), "Нажмите [E], чтобы " + prompt, promptStyle);
             }
             GUI.matrix = original;
@@ -58,7 +64,7 @@ namespace TradeWinds
             GUI.Label(new Rect(32, 82, 800, 28), player.Session.Active ? "Сетевая игра продолжается" : "Первый рейс", muted);
             GUI.Label(new Rect(32, 144, 360, 32), "Управление", title);
             GUI.Label(new Rect(32, 194, 365, 430),
-                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие\nЛКМ   Бросить ящик\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус\nA / D у штурвала   Руль\nB у штурвала   Якорь\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
+                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие\nЛКМ   Бросить ящик\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
             GUI.Label(new Rect(435, 144, 420, 32), "Настройки", title);
             GUI.Label(new Rect(435, 200, 420, 24), "Чувствительность мыши", label);
             player.Sensitivity = GUI.HorizontalSlider(new Rect(435, 238, 390, 20), player.Sensitivity, 0.04f, 0.3f);

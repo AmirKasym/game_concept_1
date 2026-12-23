@@ -28,6 +28,7 @@ namespace TradeWinds
             Time.fixedDeltaTime = 0.02f;
             PickableItem[] cargo = ShipPhysicsSetup.Install(ship, transform, sceneCargo, crewMaterial);
             EnvironmentSetup.Install(transform, ship, crewMaterial);
+            HarborSetup.Install(ship, crewMaterial);
             scenePlayer.Initialize(ship, sceneCamera);
             gameObject.AddComponent<VoyageFeedback>().Initialize(sceneCamera, scenePlayer, cargo);
             gameObject.AddComponent<CoopSession>().Initialize(ship, scenePlayer, cargo, crewMaterial);

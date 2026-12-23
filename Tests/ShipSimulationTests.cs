@@ -92,7 +92,9 @@ internal static class ShipSimulationTests
         Run("Map boundary stops the voyage", delegate {
             var ship = Depart(); Tick(ship, 30000, 0, 1);
             Expect(ship.X * ship.X + ship.Z * ship.Z <= 700 * 700, "Outside map");
-            Expect(ship.Anchored && ship.Speed == 0, "Boundary did not stop ship");
+            Expect(ship.Blocked && ship.Speed == 0, "Boundary did not stop ship");
+            double edge = ship.X * ship.X + ship.Z * ship.Z; Tick(ship, 500, 0, -1);
+            Expect(ship.X * ship.X + ship.Z * ship.Z < edge - 1000 && !ship.Blocked, "Cannot row back from the boundary");
         });
         Run("Reset removes previous voyage state", delegate {
             var ship = Depart(); Tick(ship, 1000, 1, 1); ship.Reset();
@@ -100,9 +102,74 @@ internal static class ShipSimulationTests
                 && ship.Speed == 0 && ship.Heading == 0 && ship.Sail == 0 && ship.Rudder == 0, "Stale state");
         });
         Run("Obstacle stop restores the last safe position", delegate {
-            var ship = Depart(); Tick(ship, 200, 0, 1); double x = ship.X, z = ship.Z;
-            ship.Step(0.02, 0, 1); ship.StopAtObstacle(x, z);
-            Expect(ship.X == x && ship.Z == z && ship.Speed == 0 && ship.Anchored, "Obstacle penetration");
+            var ship = Depart(); Tick(ship, 200, 0, 1); double x = ship.X, z = ship.Z, heading = ship.Heading;
+            ship.Step(0.02, 1, 1); ship.StopAtObstacle(x, z, heading);
+            Expect(ship.X == x && ship.Z == z && ship.Heading == heading && ship.Speed == 0 && ship.Blocked && !ship.Anchored, "Obstacle penetration");
+        });
+        Run("Ship pressed against a pier can row clear", delegate {
+            foreach (double approach in new[] { 0.0, 20, 45, 70 }) {
+                var ship = At(0, 60, approach); int hits = 0;
+                for (int i = 0; i < 3000; i++) hits += StepAgainstWall(ship, 0, 1, 100) ? 1 : 0;
+                Expect(hits > 0 && ship.Speed < 0.1, "Never reached pier at " + approach);
+                double z = ship.Z;
+                for (int i = 0; i < 1500; i++) StepAgainstWall(ship, 0, -1, 100);
+                Expect(ship.Z < z - 5, "Still stuck at " + approach);
+            }
+        });
+        Run("Rowing astern needs a furled sail and a raised anchor", delegate {
+            var ship = new ShipSimulation(); Tick(ship, 200, 0, -1); Expect(ship.Z == 0, "Anchor dragged");
+            ship.ToggleAnchor(); Tick(ship, 500, 0, -1);
+            Expect(ship.Speed == -ShipSimulation.ReverseSpeed && ship.Z < -5, "No reverse");
+            Tick(ship, 200, 0, 0); Expect(ship.Speed == 0, "Reverse never stops");
+        });
+        Run("Every approach moors parallel without the hull crossing the pier", delegate {
+            foreach (var berth in Berths()) for (int heading = 0; heading < 360; heading += 15)
+                foreach (double along in new[] { -15.0, 0, 15 }) foreach (double outward in new[] { 3.7, 6, 12, 23.5 }) {
+                    var ship = new ShipSimulation(); ship.SetBerths(new[] { berth });
+                    var pose = ship.Capture(); pose.heading = heading; pose.speed = 2.5; pose.sail = 0.4; pose.anchored = false;
+                    pose.x = berth.x + berth.outX * outward - berth.outZ * along;
+                    pose.z = berth.z + berth.outZ * outward + berth.outX * along;
+                    ship.Restore(pose);
+                    double first = Clearance(ship, berth); if (first < 0) continue;
+                    Expect(ship.TryMoor(), "Refused " + heading);
+                    int ticks = 0; double px = ship.X, pz = ship.Z;
+                    while (ship.Mooring == MooringPhase.Approaching && ticks++ < 2000) {
+                        ship.Step(0.02, 1, 1);
+                        Expect(Clearance(ship, berth) > Math.Min(first, 0.4), "Hull entered pier from " + heading + "/" + along + "/" + outward);
+                        Expect(Math.Abs(ship.X - px) + Math.Abs(ship.Z - pz) < 0.1, "Teleport"); px = ship.X; pz = ship.Z;
+                    }
+                    Expect(ship.Mooring == MooringPhase.Moored && ship.Anchored && ship.Speed == 0, "Never moored from " + heading);
+                    double turn = Math.Abs(ship.Heading - berth.Heading) % 180;
+                    Expect(Math.Abs(ship.X - berth.x) + Math.Abs(ship.Z - berth.z) < 1e-6 && Math.Min(turn, 180 - turn) < 0.01, "Wrong berth pose");
+                }
+        });
+        Run("Mooring is refused at speed and far away", delegate {
+            var berth = Berths()[0]; var ship = new ShipSimulation(); ship.SetBerths(new[] { berth });
+            Expect(!ship.TryMoor(), "Moored from across the map");
+            var pose = ship.Capture(); pose.x = berth.x; pose.z = berth.z + berth.outZ * 10; pose.speed = 5; pose.anchored = false; ship.Restore(pose);
+            Expect(ship.NearbyBerth() == 0 && !ship.TryMoor(), "Moored at full speed");
+        });
+        Run("Casting off leaves the ship free to sail", delegate {
+            foreach (var berth in Berths()) {
+                var ship = Moor(berth); Tick(ship, 500, 1, 1); ship.ToggleAnchor();
+                Expect(ship.Mooring == MooringPhase.Moored && ship.Anchored && ship.X == berth.x, "Lines did not hold");
+                Expect(ship.CastOff(), "Cast off refused"); Tick(ship, 600, 0, 0);
+                Expect(ship.Mooring == MooringPhase.None && !ship.Anchored && Clearance(ship, berth) > 5, "Not clear of the pier");
+                double distance = ship.Distance; Tick(ship, 500, 0, 1); Expect(ship.Distance > distance + 5, "Cannot sail away");
+            }
+        });
+        Run("Client joining mid-mooring follows the host", delegate {
+            var berth = Berths()[1]; var host = Moor(berth, 150); Expect(host.Mooring == MooringPhase.Approaching, "Too late");
+            var client = new ShipSimulation(); client.SetBerths(new[] { berth }); client.Restore(host.Capture());
+            Tick(host, 1500, 0, 0); Tick(client, 1500, 0, 0);
+            Expect(host.Mooring == MooringPhase.Moored && client.Mooring == host.Mooring && client.X == host.X && client.Heading == host.Heading && client.Sway == host.Sway, "Diverged");
+            bool rejected = false;
+            try { new ShipSimulation().Restore(host.Capture()); } catch (ArgumentException) { rejected = true; }
+            Expect(rejected, "Unknown berth accepted");
+        });
+        Run("Reset releases the mooring", delegate {
+            var ship = Moor(Berths()[0]); ship.Reset(); ship.ToggleAnchor(); Tick(ship, 500, 0, 1);
+            Expect(ship.Mooring == MooringPhase.None && ship.Z > 5, "Mooring survived reset");
         });
         Run("Invalid timestep and commands are rejected", delegate {
             foreach (double dt in new[] { 0, -1, 0.2, double.NaN, double.PositiveInfinity }) {
@@ -124,6 +191,40 @@ internal static class ShipSimulationTests
         return failed == 0 ? 0 : 1;
     }
 
+    // World poses used by HarborSetup, plus a rotated pier.
+    private static MooringBerth[] Berths()
+    {
+        return new[] {
+            new MooringBerth { name = "Lighthouse", x = -84, z = 30.4, outX = 0, outZ = -1 },
+            new MooringBerth { name = "Market", x = 66, z = 38.4, outX = 0, outZ = -1 },
+            new MooringBerth { name = "Rotated", x = 10, z = 20, outX = 0.6, outZ = 0.8 } };
+    }
+    private static ShipSimulation Moor(MooringBerth berth, int ticks = 2000)
+    {
+        var ship = new ShipSimulation(); ship.SetBerths(new[] { berth });
+        var pose = ship.Capture(); pose.heading = 10; pose.anchored = false;
+        pose.x = berth.x + berth.outX * 12; pose.z = berth.z + berth.outZ * 12; ship.Restore(pose);
+        Expect(ship.TryMoor(), "Mooring refused"); Tick(ship, ticks, 0, 0); return ship;
+    }
+    // Distance between the pier edge (3.6 m from the berth centre) and the nearest hull corner.
+    private static double Clearance(ShipSimulation ship, MooringBerth berth)
+    {
+        double a = ship.Heading * Math.PI / 180;
+        double centre = (ship.X - berth.x) * berth.outX + (ship.Z - berth.z) * berth.outZ;
+        double ahead = Math.Sin(a) * berth.outX + Math.Cos(a) * berth.outZ, side = Math.Cos(a) * berth.outX - Math.Sin(a) * berth.outZ;
+        return centre + 3.6 - 7.55 * Math.Abs(ahead) - 3.15 * Math.Abs(side);
+    }
+    private static ShipSimulation At(double x, double z, double heading)
+    {
+        var ship = Depart(); var pose = ship.Capture(); pose.x = x; pose.z = z; pose.heading = heading; ship.Restore(pose); return ship;
+    }
+    private static bool StepAgainstWall(ShipSimulation ship, double steering, double sail, double wall)
+    {
+        double x = ship.X, z = ship.Z, heading = ship.Heading; ship.Step(0.02, steering, sail);
+        double a = ship.Heading * Math.PI / 180;
+        if (ship.Z + 7.2 * Math.Abs(Math.Cos(a)) + 2.9 * Math.Abs(Math.Sin(a)) < wall) return false;
+        ship.StopAtObstacle(x, z, heading); return true;
+    }
     private static ShipSimulation Depart() { var ship = new ShipSimulation(); ship.ToggleAnchor(); return ship; }
     private static void Tick(ShipSimulation ship, int count, double steering, double sail)
     { for (int i = 0; i < count; i++) ship.Step(0.02, steering, sail); }

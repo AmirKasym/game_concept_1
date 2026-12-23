@@ -47,6 +47,7 @@ namespace TradeWinds
             player.SetPaused(false);
             if (role == "systems") { yield return RunSystems(); yield break; }
             if (role == "water") { yield return RunWater(); yield break; }
+            if (role == "mooring") { yield return RunMooring(); yield break; }
             if (role == "cargo-host" || role == "cargo-client") { yield return RunNetworkCargo(); yield break; }
             if (role == "host") session.StartHost(); else session.StartClient("127.0.0.1");
             float deadline = Time.realtimeSinceStartup + 20;
@@ -207,6 +208,49 @@ namespace TradeWinds
         {
             if (!passed) systemFailures++;
             systemResults.AppendLine((passed ? "PASS " : "FAIL ") + name);
+        }
+
+        // Both harbours, both sides of the hull: moor, carry a crate ashore, return, cast off.
+        private IEnumerator RunMooring()
+        {
+            var actor = player.OfflineActor; var ship = actor.HomeShip;
+            var cargo = Array.Find(FindObjectsByType<PickableItem>(FindObjectsSortMode.None), item => item.Id == 0);
+            var gangway = ship.GetComponent<Gangway>();
+            yield return Keys(1);
+            for (int index = 0; index < 2; index++)
+                foreach (double heading in new[] { 70.0, 250 })
+                {
+                    var berth = ship.State.BerthAt(index); string label = berth.name + " " + heading + ": ";
+                    player.ResetPlayerAndShip();
+                    ship.State.Restore(new ShipSnapshot { x = berth.x + berth.outX * 14, z = berth.z + berth.outZ * 14, heading = heading, speed = 1, sway = 1, wind = 1, berth = -1 });
+                    ship.UpdatePresentation(); Physics.SyncTransforms();
+                    actor.Respawn(new Vector3(0, 2.2f, 1.3f)); cargo.ResetItem();
+                    yield return Keys(0.5f);
+                    ship.ToggleAnchor();
+                    Check(ship.State.Mooring == MooringPhase.Approaching, label + "mooring starts");
+                    yield return Keys(25);
+                    Check(ship.State.Mooring == MooringPhase.Moored && gangway.Deployed, label + "ship moored, gangway down");
+                    actor.Respawn(new Vector3(0, 2.2f, 1.3f)); yield return Keys(0.3f);
+                    cargo.Body.position = ship.transform.TransformPoint(new Vector3(1.5f, 2.6f, 1.3f)); yield return Keys(0.3f);
+                    player.LookAtPoint(cargo.transform.position); yield return Keys(0.2f);
+                    yield return Keys(0.15f, Key.E); yield return Keys(0.2f);
+                    bool held = actor.Interaction.HeldItem == cargo;
+                    float side = Vector3.Dot(ship.transform.right, new Vector3((float)berth.outX, 0, (float)berth.outZ)) > 0 ? -1 : 1;
+                    actor.Respawn(new Vector3(side * 1.8f, 2.2f, 0.4f)); yield return Keys(0.2f);
+                    player.LookAtPoint(ship.transform.TransformPoint(new Vector3(side * 9, 2.2f, 0.4f)));
+                    yield return Keys(2.6f, Key.W);
+                    Check(actor.Platform == null && !actor.Swimming && Mathf.Abs(actor.transform.position.y - berth.pierHeight) < 0.3f, label + "player walks ashore at " + actor.transform.position);
+                    Check(held && Vector3.Distance(cargo.transform.position, actor.transform.position) < 3 && cargo.transform.position.y > berth.pierHeight, label + "crate carried ashore");
+                    actor.Interaction.Release(false);
+                    yield return Capture("mooring-" + index + "-" + heading + ".png");
+                    player.LookAtPoint(ship.transform.TransformPoint(new Vector3(0, 3.8f, 0.4f)));
+                    yield return Keys(3, Key.W);
+                    Check(actor.Platform == ship && actor.transform.localPosition.y > 2, label + "player returns aboard");
+                    ship.ToggleAnchor(); yield return Keys(10);
+                    Check(ship.State.Mooring == MooringPhase.None && !gangway.Deployed && !ship.State.Anchored, label + "ship casts off, gate closed");
+                    Check(!ship.State.Blocked, label + "hull is clear of the shore");
+                }
+            Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": mooring failures=" + systemFailures + "\n" + systemResults);
         }
 
         private IEnumerator RunWater()
