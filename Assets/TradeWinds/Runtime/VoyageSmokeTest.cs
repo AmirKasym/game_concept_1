@@ -47,6 +47,7 @@ namespace TradeWinds
             player.SetPaused(false);
             if (role == "systems") { yield return RunSystems(); yield break; }
             if (role == "water") { yield return RunWater(); yield break; }
+            if (role == "storm") { yield return RunStorm(); yield break; }
             if (role == "trade") { yield return RunTrade(); yield break; }
             if (role == "mooring") { yield return RunMooring(); yield break; }
             if (role == "cargo-host" || role == "cargo-client") { yield return RunNetworkCargo(); yield break; }
@@ -163,7 +164,7 @@ namespace TradeWinds
             Check(actor.transform.parent == null && Vector3.Distance(actor.transform.position, worldBefore) < 0.001f, "Detach preserves world position");
             actor.Attach(ship);
             Check(Vector3.Distance(actor.transform.position, worldBefore) < 0.001f, "Attach preserves world position");
-            Check(holdCargo.State == CargoState.Secured && holdCargo.Body.isKinematic && holdCargo.transform.parent == ship.transform, "Loose cargo automatically secures in hold");
+            Check(holdCargo.State == CargoState.Secured && holdCargo.Body.isKinematic && holdCargo.transform.parent == ship.transform, "Hold cargo starts lashed");
 
             actor.Respawn(new Vector3(1.7f, 2.2f, -3.6f));
             yield return Keys(0.3f); player.LookAtPoint(cargo.transform.position); yield return Keys(0.2f);
@@ -188,8 +189,10 @@ namespace TradeWinds
             player.LookAtPoint(holdCargo.transform.position); yield return Keys(0.2f);
             yield return Keys(0.15f, Key.E); yield return Keys(0.4f);
             Check(actor.Interaction.HeldItem == holdCargo && !holdCargo.Body.isKinematic && holdCargo.transform.parent == null, "Secured cargo can be picked up again");
-            actor.Interaction.Release(false); yield return Keys(2.5f);
-            Check(holdCargo.State == CargoState.Secured && holdCargo.Body.isKinematic && holdCargo.transform.parent == ship.transform, "Dropped cargo settles and reattaches to the hold");
+            actor.Interaction.Release(false); yield return Keys(1.5f);
+            Check(holdCargo.State == CargoState.Loose, "Dropped cargo stays loose until lashed");
+            player.LookAtPoint(holdCargo.transform.position); yield return Keys(0.2f); yield return Keys(0.15f, Key.Q); yield return Keys(0.2f);
+            Check(holdCargo.State == CargoState.Secured && holdCargo.Body.isKinematic && holdCargo.transform.parent == ship.transform, "Q lashes cargo in the hold");
 
             actor.Respawn(new Vector3(0, 2.2f, -6.3f)); yield return Keys(0.3f);
             player.LookAtPoint(ladder.transform.TransformPoint(new Vector3(0, 2.1f, 0))); yield return Keys(0.2f);
@@ -209,6 +212,53 @@ namespace TradeWinds
         {
             if (!passed) systemFailures++;
             systemResults.AppendLine((passed ? "PASS " : "FAIL ") + name);
+        }
+
+        // Real storm on open water: lashed and loose crates, a leak, the pump.
+        private IEnumerator RunStorm()
+        {
+            var actor = player.OfflineActor; var ship = actor.HomeShip;
+            var trade = FindFirstObjectByType<TradeManager>(); var storm = FindFirstObjectByType<StormManager>();
+            var board = Array.Find(FindObjectsByType<ContractBoard>(FindObjectsSortMode.None), value => value.Port == 0);
+            yield return Keys(1);
+            trade.Choose(board, 3); // Iron: the heaviest loose load.
+            for (int i = 0; i < trade.State.Active.Count; i++)
+                trade.Crate(i).Body.position = ship.transform.TransformPoint(new Vector3(i < 2 ? -1 + i * 2 : -1.5f + (i - 2) * 1.5f, 2.6f, i < 2 ? 5.4f : 1.4f));
+            yield return Keys(1);
+            Check(trade.Crate(0).Lash() && trade.Crate(1).Lash() && !trade.Crate(2).Lash(), "Only crates in the hold can be lashed");
+            Vector3 lashed = ship.transform.InverseTransformPoint(trade.Crate(0).transform.position);
+            Vector3 loose = ship.transform.InverseTransformPoint(trade.Crate(2).transform.position);
+            ship.State.Restore(new ShipSnapshot { z = -120, heading = 180, speed = 4, sail = 0.8, sway = 1, wind = 1, berth = -1 });
+            ship.UpdatePresentation(); // Crates outside the hold are placed again: the ship was moved instantly.
+            for (int i = 2; i < trade.State.Active.Count; i++) { trade.Crate(i).Body.position = ship.transform.TransformPoint(new Vector3(-1.5f + (i - 2) * 1.5f, 2.6f, 1.4f)); trade.Crate(i).Body.linearVelocity = ship.GetPointVelocity(trade.Crate(i).Body.position); }
+            actor.Respawn(new Vector3(-1.3f, 2.2f, -3.6f));
+            yield return Keys(3);
+            Check(Vector3.Distance(loose, ship.transform.InverseTransformPoint(trade.Crate(2).transform.position)) < 1, "Loose crate rides with the deck in calm water");
+            float travelled = 0; Vector3 previous = ship.transform.InverseTransformPoint(trade.Crate(2).transform.position);
+            float end = Time.time + 45;
+            while (Time.time < end)
+            {
+                yield return Keys(0.1f);
+                Vector3 now = ship.transform.InverseTransformPoint(trade.Crate(2).transform.position);
+                travelled += Vector3.Distance(previous, now); previous = now;
+            }
+            Check(storm.Level > 0.9f, "Storm reaches full strength");
+            Check(travelled > 2, "Loose crate slides in the storm: " + travelled);
+            Check(ship.OnDeck(trade.Crate(2).transform.position), "Sliding crate stays inside the bulwark");
+            Check(Vector3.Distance(lashed, ship.transform.InverseTransformPoint(trade.Crate(0).transform.position)) < 0.01f, "Lashed crate does not move");
+            Check(storm.State.OpenLeaks > 0 && storm.State.Water > 0, "Leak opens and water rises");
+            yield return Capture("storm-deck.png");
+            var stations = FindObjectsByType<ShipStation>(FindObjectsSortMode.None);
+            var pump = Array.Find(stations, value => value.Leak == ShipStation.Pump);
+            player.LookAtPoint(pump.transform.TransformPoint(Vector3.up * 0.5f)); yield return Keys(0.2f);
+            yield return Keys(2, Key.E);
+            Check(storm.State.Pumping(storm.Clock - 0.1), "Holding E works the pump");
+            var leak = Array.Find(stations, value => value.Leak != ShipStation.Pump);
+            Vector3 place = leak.transform.localPosition; actor.Respawn(new Vector3(place.x * 0.5f, 2.2f, place.z)); yield return Keys(0.3f);
+            player.LookAtPoint(leak.transform.position); yield return Keys(0.2f);
+            double before = storm.State.Leak(leak.Leak); yield return Keys(1.5f, Key.E);
+            Check(storm.State.Leak(leak.Leak) < before - 0.3, "Holding E repairs the leak");
+            Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": storm failures=" + systemFailures + "\n" + systemResults);
         }
 
         // One full contract through the real board, crates and pier zones; sailing is covered by RunMooring.
@@ -353,7 +403,7 @@ namespace TradeWinds
                 Check(item.State == CargoState.Floating && !item.Body.isKinematic, "Host simulates floating rigidbody");
                 item.Body.position = item.HomeShip.transform.TransformPoint(new Vector3(0, 2.65f, 5.4f));
                 item.Body.linearVelocity = item.HomeShip.GetPointVelocity(item.Body.position);
-                yield return Keys(4);
+                yield return Keys(3); item.Lash(); yield return Keys(1);
                 Check(item.State == CargoState.Secured, "Host secures floating cargo in hold");
                 yield return Keys(4);
                 item.ResetItem();

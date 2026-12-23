@@ -22,9 +22,6 @@ namespace TradeWinds
             deckZone.transform.SetParent(ship.transform, false); deckZone.center = new Vector3(0, 4, -0.3f); deckZone.size = new Vector3(6.6f, 6, 15.3f);
             deckZone.gameObject.AddComponent<ShipPlatformZone>().Configure(ship);
 
-            var hold = new GameObject("CargoHoldZone").AddComponent<BoxCollider>();
-            hold.transform.SetParent(ship.transform, false); hold.center = new Vector3(0, 2.9f, 5.4f); hold.size = new Vector3(5.1f, 1.7f, 2.1f);
-            hold.gameObject.AddComponent<CargoHoldZone>().Configure(ship);
             MakeBox("Marked cargo hold", ship.transform, new Vector3(0, 2.145f, 5.4f), new Vector3(4.9f, 0.025f, 2), material, new Color(0.15f, 0.48f, 0.43f), false);
 
             var ladder = new GameObject("Кормовая лестница · E, W/S").AddComponent<BoxCollider>();
@@ -47,8 +44,8 @@ namespace TradeWinds
             first.Configure(0, ship, "Ящик припасов", 8); items.Add(first);
             var second = Object.Instantiate(prefab, ship.transform.TransformPoint(new Vector3(-1.5f, 2.6f, -1.8f)), ship.transform.rotation).GetComponent<PickableItem>();
             second.Configure(1, ship, "Инструменты", 25); items.Add(second);
-            var third = Object.Instantiate(prefab, ship.transform.TransformPoint(new Vector3(0, 2.6f, 5.4f)), ship.transform.rotation).GetComponent<PickableItem>();
-            third.Configure(2, ship, "Торговый груз", 18); items.Add(third);
+            var third = Object.Instantiate(prefab, ship.transform.TransformPoint(new Vector3(0, 2.55f, 5.4f)), ship.transform.rotation).GetComponent<PickableItem>();
+            third.Configure(2, ship, "Торговый груз", 18); third.LashAtStart(); items.Add(third);
             // Hidden pool for contract goods. A crate that sinks for good returns to this spot on deck.
             for (int i = 0; i < TradeVoyage.MaxCrates; i++)
             {

@@ -39,6 +39,8 @@ namespace TradeWinds
         public double WindEfficiency { get; private set; }
         public double Sway { get; private set; }
         public bool Blocked { get; private set; }
+        // Set by the host from water in the hold and weather; clients never step the model.
+        public double SpeedFactor { get; set; }
         public MooringPhase Mooring { get; private set; }
         public int Berth { get; private set; }
         public const double WorldRadius = 700;
@@ -54,7 +56,7 @@ namespace TradeWinds
         {
             X = Z = Heading = Speed = Sail = Rudder = Distance = Clock = 0;
             Anchored = true;
-            WindEfficiency = Sway = 1;
+            WindEfficiency = Sway = SpeedFactor = 1;
             Blocked = false; Mooring = MooringPhase.None; Berth = -1;
         }
 
@@ -125,7 +127,7 @@ namespace TradeWinds
             Sail = Clamp(Sail + Clamp(sailChange, -1, 1) * dt * 0.3, 0, 1);
             Rudder = Approach(Rudder, Clamp(steering, -1, 1), dt * 1.8);
             WindEfficiency = 0.6 + 0.4 * Math.Cos((Heading - 35) * Math.PI / 180);
-            double target = Anchored ? 0 : Sail * 8 * WindEfficiency;
+            double target = Anchored ? 0 : Sail * 8 * WindEfficiency * SpeedFactor;
             // Furled sail and a further "back" command: the crew rows astern.
             if (!Anchored && Sail == 0 && sailChange < 0) target = -ReverseSpeed;
             Speed = Approach(Speed, target, dt * (Anchored ? 2.5 : 0.6));

@@ -20,6 +20,7 @@ Shader "TradeWinds/CoastalSky"
                 half4 _SkyTop, _Horizon;
                 float4 _SunDirection;
             CBUFFER_END
+            float _StormLevel;
             struct Attributes { float4 positionOS : POSITION; };
             struct Varyings { float4 positionCS : SV_POSITION; float3 direction : TEXCOORD0; };
             Varyings Vert(Attributes v)
@@ -43,6 +44,8 @@ Shader "TradeWinds/CoastalSky"
                 float cloud = Noise(uv) * 0.65 + Noise(uv * 2.8) * 0.25 + Noise(uv * 7) * 0.1;
                 cloud = smoothstep(0.53, 0.72, cloud) * smoothstep(0.03, 0.22, d.y);
                 color = lerp(color, half3(0.94, 0.91, 0.81), cloud * 0.86);
+                half3 storm = lerp(half3(0.3, 0.36, 0.39), half3(0.16, 0.2, 0.24), saturate(d.y * 1.6 + cloud * 0.35));
+                color = lerp(color, storm, saturate(_StormLevel) * 0.92);
                 return half4(color, 1);
             }
             ENDHLSL

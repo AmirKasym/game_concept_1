@@ -8,6 +8,8 @@ namespace TradeWinds
     {
         public ShipSimulation State { get; private set; }
         public float SeaStrength { get; set; } = 0.6f;
+        public float StormSea { get; set; } // At least SeaStrength; raised by StormManager.
+        public float VisibleSea { get { return Mathf.Max(SeaStrength, StormSea); } }
         public float Steering { get; set; }
         public float SailChange { get; set; }
         public bool Paused { get; set; }
@@ -86,6 +88,12 @@ namespace TradeWinds
             Helmsman = null; Steering = SailChange = 0;
         }
 
+        public bool OnDeck(Vector3 world)
+        {
+            Vector3 local = transform.InverseTransformPoint(world);
+            return Mathf.Abs(local.x) < 3.1f && Mathf.Abs(local.z) < 7.6f && local.y > 1.9f && local.y < 5;
+        }
+
         public Vector3 GetPointVelocity(Vector3 point)
         { return linearVelocity + Vector3.Cross(angularVelocity, point - transform.position); }
 
@@ -154,7 +162,7 @@ namespace TradeWinds
 
         private float Height(float x, float z, float t)
         {
-            return (float)ShipSimulation.WaveHeight(x, z, t, SeaStrength * State.Sway);
+            return (float)ShipSimulation.WaveHeight(x, z, t, VisibleSea * State.Sway);
         }
     }
 }

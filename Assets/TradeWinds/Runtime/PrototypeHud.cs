@@ -9,6 +9,8 @@ namespace TradeWinds
         private ShipController ship;
         private DeckPlayer player;
         private TradeManager trade;
+        private StormManager storm;
+        private string stormText = "", action = "";
         private ContractBoard board;
         private string boardText = "", tradeText = "", resultText = "";
         private GUIStyle title, label, muted, button, promptStyle;
@@ -19,9 +21,9 @@ namespace TradeWinds
         private string prompt = "", helmHint = "", heading = "000", speed = "0.0";
         private float nextTextUpdate;
 
-        public void Initialize(ShipController controller, DeckPlayer deckPlayer, TradeManager tradeManager)
+        public void Initialize(ShipController controller, DeckPlayer deckPlayer, TradeManager tradeManager, StormManager stormManager)
         {
-            trade = tradeManager;
+            trade = tradeManager; storm = stormManager;
             ship = controller; player = deckPlayer;
             pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
             if (pipeline != null) { originalScale = pipeline.renderScale; originalShadows = pipeline.shadowDistance; }
@@ -32,11 +34,20 @@ namespace TradeWinds
             nextTextUpdate = Time.unscaledTime + 0.08f;
             heading = ship.State.Heading.ToString("000"); speed = (System.Math.Abs(ship.State.Speed) * 1.944).ToString("0.0") + (ship.State.Speed < -0.05 && ship.State.Mooring == MooringPhase.None ? " уз назад" : " уз");
             helmHint = player.AtHelm ? ship.HelmHint : "";
-            prompt = ""; board = null; DescribeTrade();
+            prompt = ""; action = ""; board = null; DescribeTrade(); DescribeStorm();
             if (player.Paused || player.ExternalView) return;
             var camera = player.View;
             Component target = PlayerInteraction.FindTarget(camera.transform.position, camera.transform.forward, hits);
-            if (target is PickableItem item && !item.isCarried) prompt = "поднять " + item.ItemName + Condition(item);
+            if (target is PickableItem item && !item.isCarried)             {
+                prompt = "поднять " + item.ItemName + Condition(item);
+                if (item.State == CargoState.Secured) action = "[Q] Отвязать";
+                else if (item.State == CargoState.Loose && CargoHold.Contains(ship, item.transform.position)) action = "[Q] Привязать груз";
+                else if (item.State == CargoState.Loose && ship.OnDeck(item.transform.position)) action = "Не закреплён. Привязать можно в зелёной зоне на носу";
+            }
+            else if (target is ShipStation station)
+                action = station.Leak == ShipStation.Pump
+                    ? (storm.State.Water > 0 ? "Удерживайте [E], чтобы откачивать воду" : "Помпа: трюм сухой")
+                    : "Удерживайте [E], чтобы заделать течь: " + Percent(1 - storm.State.Leak(station.Leak));
             else if (target is ContractBoard seen) { board = seen; boardText = DescribeBoard(); }
             else if (target is LadderInteraction ladder) prompt = ladder.IsRescueRope ? "зацепиться за канат" : "встать на трап";
             else if (target is HelmInteraction && player.NearHelm) prompt = player.AtHelm ? "отпустить штурвал" : "взяться за штурвал";
@@ -45,6 +56,18 @@ namespace TradeWinds
         {
             int index = trade.IndexOf(item);
             return index < 0 ? "" : " (состояние " + Percent(trade.State.Condition(index, trade.Clock)) + ")";
+        }
+
+        private void DescribeStorm()
+        {
+            var state = storm.State; double clock = storm.Clock; stormText = "";
+            if (state.Approaching(clock)) stormText = "Надвигается шторм! Закрепите груз.";
+            else if (storm.Level > 0.05f) stormText = "ШТОРМ. Полный парус расшатывает корпус.";
+            int loose = storm.Level > 0 ? storm.UnlashedCrates() : 0;
+            if (loose > 0) stormText += "\nНе закреплено ящиков: " + loose;
+            if (state.Water > 0.005 || state.OpenLeaks > 0)
+                stormText += (stormText.Length > 0 ? "\n" : "") + "Вода в трюме: " + Percent(state.Water) + "   |   течи: " + state.OpenLeaks;
+            if (clock - state.FloodedAt >= 0 && clock - state.FloodedAt < 7) stormText += "\nТрюм затопило! Море забирает груз.";
         }
 
         private void DescribeTrade()
@@ -117,6 +140,12 @@ namespace TradeWinds
                 }
                 Fill(new Rect(920, 24, 336, 78), new Color(0.02f, 0.04f, 0.045f, 0.65f));
                 GUI.Label(new Rect(934, 30, 310, 70), tradeText, label);
+                if (stormText.Length > 0)
+                {
+                    Fill(new Rect(24, 24, 400, 98), new Color(0.12f, 0.03f, 0.02f, 0.7f));
+                    GUI.Label(new Rect(38, 30, 380, 90), stormText, label);
+                }
+                if (action.Length > 0) GUI.Label(new Rect(320, 424, 640, 40), action, promptStyle);
                 if (board != null) Panel("ДОСКА КОНТРАКТОВ: " + TradeVoyage.Ports[board.Port], boardText, new Rect(330, 400, 620, 230));
                 if (resultText.Length > 0) Panel("РЕЙС ЗАВЕРШЁН", resultText, new Rect(440, 110, 400, 270));
                 if (prompt.Length > 0) GUI.Label(new Rect(320, 384, 640, 54), "Нажмите [E], чтобы " + prompt, promptStyle);
@@ -136,7 +165,7 @@ namespace TradeWinds
             GUI.Label(new Rect(32, 82, 800, 28), player.Session.Active ? "Сетевая игра продолжается" : "Первый рейс", muted);
             GUI.Label(new Rect(32, 144, 360, 32), "Управление", title);
             GUI.Label(new Rect(32, 194, 365, 430),
-                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие, положить ящик\nЛКМ   Бросить ящик\n1–4 у доски   Контракты\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
+                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие, положить ящик\nЛКМ   Бросить ящик\nQ   Привязать / отвязать груз\nE удерживать   Помпа, заделать течь\n1–4 у доски   Контракты\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
             GUI.Label(new Rect(435, 144, 420, 32), "Настройки", title);
             GUI.Label(new Rect(435, 200, 420, 24), "Чувствительность мыши", label);
             player.Sensitivity = GUI.HorizontalSlider(new Rect(435, 238, 390, 20), player.Sensitivity, 0.04f, 0.3f);

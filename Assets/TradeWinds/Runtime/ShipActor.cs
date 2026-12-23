@@ -67,6 +67,8 @@ namespace TradeWinds
                 else Interaction.TryInteract();
             }
             if (Climbing) return;
+            if (input.lash) Interaction.ToggleLashing();
+            if (input.use && !AtHelm) Interaction.Work(dt);
             if (input.jump && AtHelm) HomeShip.ReleaseHelm(this);
             if (AtHelm)
             {

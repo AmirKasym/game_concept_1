@@ -37,14 +37,32 @@ namespace TradeWinds
         public event Action<Vector3, float> Impact;
         // Speed against the surface that was hit, measured relative to the moving ship.
         public event Action<PickableItem, float> Struck;
+        public event Action<PickableItem, float> Slammed; // Slid across the deck into the ship's side.
+        private const float SlamDamage = 2.5f; // A slide is slow, but the whole load lands on one edge.
         private Vector3 lastVelocity;
+        private float deckContactUntil = -1;
+        private bool startsLashed;
+        private static PhysicsMaterial slick;
+        private bool OnDeck { get { return State == CargoState.Loose && Time.time < deckContactUntil; } }
+
+        private void OnCollisionStay(Collision collision)
+        {
+            if (IsReplica || State != CargoState.Loose || homeShip == null || collision.contactCount == 0) return;
+            if (collision.transform.IsChildOf(homeShip.transform) && Vector3.Dot(collision.GetContact(0).normal, homeShip.transform.up) > 0.7f)
+                deckContactUntil = Time.time + 0.1f;
+        }
+
         private void OnCollisionEnter(Collision collision)
         {
             if (!IsReplica && State == CargoState.Loose && collision.contactCount > 0)
             {
                 Vector3 surface = homeShip != null && collision.transform.IsChildOf(homeShip.transform)
                     ? homeShip.GetPointVelocity(transform.position) : Vector3.zero;
-                Struck?.Invoke(this, Mathf.Abs(Vector3.Dot(lastVelocity - surface, collision.GetContact(0).normal)));
+                Vector3 normal = collision.GetContact(0).normal;
+                float hit = Mathf.Abs(Vector3.Dot(lastVelocity - surface, normal));
+                bool slam = OnDeck && Mathf.Abs(Vector3.Dot(normal, homeShip.transform.up)) < 0.5f && !(collision.collider is CharacterController);
+                Struck?.Invoke(this, slam ? hit * SlamDamage : hit);
+                if (slam) Slammed?.Invoke(this, hit);
             }
             float speed = collision.relativeVelocity.magnitude;
             if (IsReplica || speed < 1 || Time.time < nextImpact) return;
@@ -65,6 +83,7 @@ namespace TradeWinds
             Body = GetComponent<Rigidbody>(); ownCollider = GetComponent<Collider>();
             Body.mass = weight; Body.interpolation = RigidbodyInterpolation.Interpolate;
             Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            Body.sleepThreshold = 0; // Sleeping crates report no contacts and would stop riding with the deck.
             initialLocal = ship.transform.InverseTransformPoint(transform.position);
             ResetItem();
         }
@@ -121,6 +140,8 @@ namespace TradeWinds
                 Body.useGravity = false; Body.isKinematic = true; // NGO may restore dynamics when it spawns the object.
                 return;
             }
+            if (OnDeck) RideDeck();
+            SetSlick(OnDeck);
             if (!Body.isKinematic) lastVelocity = Body.linearVelocity;
             if (Carrier != null)
             {
@@ -129,6 +150,50 @@ namespace TradeWinds
                 Body.MoveRotation(Quaternion.Slerp(Body.rotation, Carrier.HoldPoint.rotation, 0.25f));
             }
             else if (homeShip != null && transform.position.y < -50) ResetItem();
+        }
+
+        // The hull is moved kinematically and has no solver velocity, so contact friction would
+        // drag every loose crate astern. Carry the crate with the deck and slide it by tilt only.
+        private void RideDeck()
+        {
+            Vector3 deck = homeShip.GetPointVelocity(transform.position), up = homeShip.transform.up;
+            Vector3 relative = Body.linearVelocity - deck;
+            float lift = Mathf.Min(Vector3.Dot(relative, up), 0);
+            Vector3 along = homeShip.transform.InverseTransformDirection(Vector3.ProjectOnPlane(relative, up));
+            Vector3 pull = homeShip.transform.InverseTransformDirection(Vector3.ProjectOnPlane(Physics.gravity, up));
+            double vx = along.x, vz = along.z;
+            StormVoyage.Slide(ref vx, ref vz, pull.x, pull.z, Time.fixedDeltaTime);
+            Body.linearVelocity = deck + homeShip.transform.TransformDirection(new Vector3((float)vx, 0, (float)vz)) + up * lift;
+        }
+
+        private void SetSlick(bool value)
+        {
+            if (slick == null) slick = new PhysicsMaterial("Crate on deck") { dynamicFriction = 0, staticFriction = 0, bounciness = 0, frictionCombine = PhysicsMaterialCombine.Minimum };
+            PhysicsMaterial wanted = value ? slick : null;
+            if (ownCollider.sharedMaterial != wanted) ownCollider.sharedMaterial = wanted;
+        }
+
+        public bool Lash() { return CargoHold.Contains(homeShip, transform.position) && TrySecure(homeShip); }
+
+        public void Unlash()
+        {
+            if (IsReplica || State != CargoState.Secured) return;
+            State = CargoState.Loose; transform.SetParent(null, true);
+            Body.isKinematic = false; Body.useGravity = true;
+            Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            Body.linearVelocity = lastVelocity = homeShip.GetPointVelocity(transform.position);
+        }
+
+        // Ship's own cargo that begins every voyage already lashed.
+        public void LashAtStart() { startsLashed = true; ResetItem(); }
+
+        public void WashOverboard(int side)
+        {
+            if (IsReplica || isCarried || State == CargoState.Stored) return;
+            Unlash();
+            Vector3 position = homeShip.transform.TransformPoint(new Vector3(side * 5.5f, 1, 1.5f));
+            transform.position = position; Body.position = position; deckContactUntil = -1;
+            Body.linearVelocity = lastVelocity = homeShip.transform.right * side * 2;
         }
 
         public void SetFloating(bool floating)
@@ -222,6 +287,11 @@ namespace TradeWinds
             Body.position = homeShip.transform.TransformPoint(initialLocal); Body.rotation = homeShip.transform.rotation;
             secureAfter = Time.time + 0.2f;
             if (IsReplica) Body.isKinematic = true;
+            else if (startsLashed)
+            {
+                transform.SetPositionAndRotation(homeShip.transform.TransformPoint(initialLocal), homeShip.transform.rotation);
+                secureAfter = 0; Body.linearVelocity = homeShip.GetPointVelocity(transform.position); TrySecure(homeShip);
+            }
         }
     }
 }

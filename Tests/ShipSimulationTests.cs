@@ -208,6 +208,72 @@ internal static class ShipSimulationTests
             var bad = host.Capture(); bad.contract = 99; bool rejected = false;
             try { client.Restore(bad); } catch (ArgumentException) { rejected = true; } Expect(rejected, "Invalid contract accepted");
         });
+        Run("Storm builds, rages and passes", delegate {
+            var storm = new StormVoyage(1); double clock = 0, peak = 0, previous = 0;
+            for (int i = 0; i < 6000; i++) {
+                clock += 0.02; storm.Step(0.02, clock, 0.5, true, 7); foreach (int leak in new[] { 0, 1, 2, 3 }) storm.Repair(leak, 1);
+                double level = storm.Level(clock); peak = Math.Max(peak, level);
+                Expect(level >= 0 && level <= 1 && Math.Abs(level - previous) < 0.02, "Jump in storm strength at " + clock); previous = level;
+            }
+            Expect(peak == 1 && storm.Level(clock) == 0, "Storm never peaked or ended");
+        });
+        Run("No storm without a contract or in harbour", delegate {
+            var storm = new StormVoyage(1);
+            for (int i = 1; i < 3000; i++) { storm.Step(0.02, i * 0.02, 1, true, -1); storm.Step(0.02, i * 0.02, 1, false, 3); }
+            Expect(storm.Level(60) == 0 && storm.OpenLeaks == 0, "Unexpected storm");
+        });
+        Run("Neglected ship floods, a working crew stays afloat", delegate {
+            int idleFloods = 0, crewFloods = 0;
+            for (int seed = 0; seed < 100; seed++) {
+                foreach (bool working in new[] { false, true }) {
+                    var storm = new StormVoyage(seed); double clock = 0, found = -1;
+                    for (int i = 0; i < 6000; i++) {
+                        clock += 0.02; bool flood = storm.Step(0.02, clock, working ? 0.5 : 1, true, 1);
+                        if (flood) { if (working) crewFloods++; else idleFloods++; }
+                        if (!working) continue;
+                        if (storm.OpenLeaks == 0) { found = -1; storm.Pump(0.02, clock); continue; }
+                        if (found < 0) found = clock; if (clock - found < 5) continue; // One sailor needs time to reach it.
+                        for (int leak = 0; leak < 4; leak++) if (storm.Leak(leak) > 0) { storm.Repair(leak, 0.02); break; }
+                    }
+                }
+            }
+            Expect(idleFloods >= 100 && crewFloods == 0, "Balance: idle " + idleFloods + ", crew " + crewFloods);
+        });
+        Run("Harbour calms the storm and drains the hold", delegate {
+            var storm = new StormVoyage(4); double clock = 0;
+            for (int i = 0; i < 2500; i++) { clock += 0.02; storm.Step(0.02, clock, 1, true, 1); }
+            double level = storm.Level(clock); Expect(level == 1 && storm.Water > 0, "No storm to calm");
+            clock += 0.02; storm.Step(0.02, clock, 0, false, 1); Expect(storm.Level(clock) > 0.98, "Sudden calm");
+            for (int i = 0; i < 3000; i++) { clock += 0.02; storm.Step(0.02, clock, 0, false, 1); }
+            Expect(storm.Level(clock) == 0 && storm.Water == 0, "Harbour is not safe");
+        });
+        Run("Heavy sliding crates break planks, light ones do not", delegate {
+            var storm = new StormVoyage(2); storm.Step(0.02, 0.02, 0.5, true, 1);
+            Expect(!storm.Slam(25, 3, 1), "Slam in calm water"); double clock = 30;
+            Expect(!storm.Slam(8, 2, clock) && storm.Slam(25, 2.1, clock) && storm.OpenLeaks == 1 && !storm.Slam(25, 3, clock + 1), "Slam rules");
+        });
+        Run("Crates hold in calm water and slide in a storm", delegate {
+            foreach (double strength in new[] { 0.6, 1.8 }) {
+                double vx = 0, vz = 0, travelled = 0, fastest = 0;
+                for (int i = 0; i < 3000; i++) {
+                    double t = i * 0.02, x = t * 3; // Deck slopes as ShipController samples them.
+                    double pitch = (ShipSimulation.WaveHeight(x, 5, t, strength) - ShipSimulation.WaveHeight(x, -5, t, strength)) / 10;
+                    double roll = (ShipSimulation.WaveHeight(x + 2, 0, t, strength) - ShipSimulation.WaveHeight(x - 2, 0, t, strength)) / 4;
+                    StormVoyage.Slide(ref vx, ref vz, -9.81 * roll, -9.81 * pitch, 0.02);
+                    double speed = Math.Sqrt(vx * vx + vz * vz); travelled += speed * 0.02; fastest = Math.Max(fastest, speed);
+                }
+                if (strength < 1) Expect(travelled < 0.01, "Calm drift " + travelled);
+                else Expect(travelled > 5 && fastest > 1.35 && fastest <= 4, "Storm slide " + travelled + " m, " + fastest + " m/s");
+            }
+        });
+        Run("Water slows the ship and storm snapshot restores", delegate {
+            var host = new StormVoyage(3); for (int i = 1; i < 2600; i++) host.Step(0.02, i * 0.02, 1, true, 1);
+            var client = new StormVoyage(9); client.Restore(host.Capture());
+            Expect(host.Water > 0 && client.Water == host.Water && client.OpenLeaks == host.OpenLeaks && client.Level(52) == host.Level(52), "Snapshot diverged");
+            Expect(host.SpeedFactor(52) < 0.75 && host.SpeedFactor(52) > 0.2, "Speed factor " + host.SpeedFactor(52));
+            var ship = Depart(); ship.SpeedFactor = 0.5; Tick(ship, 2000, 0, 1); Expect(ship.Speed < 4.1, "Water ignored");
+            bool rejected = false; try { client.Restore(new StormSnapshot()); } catch (ArgumentException) { rejected = true; } Expect(rejected, "Empty snapshot accepted");
+        });
         Run("Invalid timestep and commands are rejected", delegate {
             foreach (double dt in new[] { 0, -1, 0.2, double.NaN, double.PositiveInfinity }) {
                 bool rejected = false;

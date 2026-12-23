@@ -1,0 +1,151 @@
+using System;
+
+namespace TradeWinds
+{
+    [Serializable]
+    public struct StormSnapshot
+    {
+        public double startsAt, water, pumpedAt, floodedAt;
+        public double[] leaks;
+        public int floods;
+    }
+
+    // Weather, leaks and water in the hold. Host-owned and free of Unity types; clients
+    // derive the storm's strength from the replicated clock.
+    public sealed class StormVoyage
+    {
+        public const int LeakCount = 4;
+        public const double Warning = 14, Raging = 60, Fading = 12;
+        public const double RepairSeconds = 3, LeakRate = 0.009, PumpRate = 0.035, HarbourDrain = 0.03;
+        public const double LaterStormChance = 0.65, SlamEnergy = 100;
+        private const double Never = -1000000;
+        private readonly double[] leaks = new double[LeakCount]; // Remaining repair work, 0 = sound plank.
+        private readonly Random random;
+        private double nextLeak, slamAllowedAt;
+        private int handledContract, voyages;
+        public double StartsAt { get; private set; }
+        public double Water { get; private set; }
+        public double PumpedAt { get; private set; }
+        public double FloodedAt { get; private set; }
+        public int Floods { get; private set; }
+
+        public StormVoyage(int seed) { random = new Random(seed); Reset(); }
+
+        public void Reset()
+        {
+            StartsAt = PumpedAt = FloodedAt = Never; Water = 0; Floods = 0;
+            handledContract = -1; voyages = 0; nextLeak = 6; slamAllowedAt = Never;
+            Array.Clear(leaks, 0, LeakCount);
+        }
+
+        public double Leak(int index) { return leaks[index]; }
+        public int OpenLeaks { get { int count = 0; foreach (double leak in leaks) if (leak > 0) count++; return count; } }
+        public bool Approaching(double clock) { return clock >= StartsAt && clock < StartsAt + Warning; }
+        public bool Pumping(double clock) { return clock - PumpedAt >= 0 && clock - PumpedAt < 0.3; }
+
+        // 0 = calm, up to 0.35 during the warning, 1 at full strength.
+        public double Level(double clock)
+        {
+            double t = clock - StartsAt;
+            if (t <= 0 || t >= Warning + Raging + Fading) return 0;
+            if (t < Warning) return 0.35 * t / Warning;
+            t -= Warning;
+            if (t < Raging) return Math.Min(1, 0.35 + t / 6);
+            return 1 - (t - Raging) / Fading;
+        }
+
+        // Water in the hold and headwind both slow the ship; it never stops entirely.
+        public double SpeedFactor(double clock) { return (1 - 0.65 * Water) * (1 - 0.25 * Level(clock)); }
+
+        // contract: unique number of the active contract, -1 without one.
+        // Returns true when the hold has flooded and the sea takes a crate.
+        public bool Step(double dt, double clock, double sail, bool underway, int contract)
+        {
+            if (!(dt > 0) || dt > 0.1) throw new ArgumentOutOfRangeException("dt");
+            if (underway && contract >= 0 && contract != handledContract)
+            {
+                handledContract = contract;
+                bool first = voyages++ == 0;
+                if (first || random.NextDouble() < LaterStormChance) { StartsAt = clock + 4; nextLeak = 6; }
+            }
+            double level = Level(clock);
+            if (!underway)
+            {
+                // Harbours are sheltered: let the storm fade at its present strength.
+                if (level > 0 && clock < StartsAt + Warning + Raging) StartsAt = clock - Warning - Raging - Fading * (1 - level);
+                Water = Math.Max(0, Water - HarbourDrain * dt);
+                return false;
+            }
+            if (level > 0.8)
+            {
+                nextLeak -= dt * (0.6 + 0.8 * Math.Max(0, Math.Min(1, sail))); // Carrying sail strains the hull.
+                if (nextLeak <= 0) { OpenLeak(); nextLeak = 11 + random.NextDouble() * 7; }
+            }
+            Water = Math.Min(1, Water + OpenLeaks * LeakRate * dt);
+            if (Water < 1) return false;
+            Water = 0.55; Floods++; FloodedAt = clock;
+            return true;
+        }
+
+        // A heavy loose crate sliding into the side can break a plank.
+        public bool Slam(double weight, double speed, double clock)
+        {
+            if (Level(clock) < 0.2 || clock < slamAllowedAt || !(weight * speed * speed >= SlamEnergy)) return false;
+            slamAllowedAt = clock + 10;
+            return OpenLeak();
+        }
+
+        private bool OpenLeak()
+        {
+            int sound = LeakCount - OpenLeaks;
+            if (sound == 0) return false;
+            int pick = random.Next(sound);
+            for (int i = 0; i < LeakCount; i++)
+                if (leaks[i] <= 0 && pick-- == 0) { leaks[i] = 1; return true; }
+            return false;
+        }
+
+        public void Repair(int index, double dt)
+        {
+            if (index >= 0 && index < LeakCount) leaks[index] = Math.Max(0, leaks[index] - dt / RepairSeconds);
+        }
+
+        public void Pump(double dt, double clock)
+        {
+            if (Water <= 0) return;
+            Water = Math.Max(0, Water - PumpRate * dt); PumpedAt = clock;
+        }
+
+        // Motion of an unlashed crate across a tilted deck. gx/gz: gravity along the deck, m/s².
+        // Calm-sea tilt stays below the static limit, so crates only wander in rough weather.
+        public static void Slide(ref double vx, ref double vz, double gx, double gz, double dt)
+        {
+            const double Boost = 2, Hold = 1, Drag = 0.5, MaxSpeed = 4; // Boost exaggerates tilt for readable chaos.
+            gx *= Boost; gz *= Boost;
+            double speed = Math.Sqrt(vx * vx + vz * vz);
+            if (speed < 0.05 && gx * gx + gz * gz < Hold * Hold) { vx = vz = 0; return; }
+            if (speed > 0)
+            {
+                double kept = Math.Max(0, speed - Drag * dt) / speed;
+                vx *= kept; vz *= kept;
+            }
+            vx += gx * dt; vz += gz * dt;
+            speed = Math.Sqrt(vx * vx + vz * vz);
+            if (speed > MaxSpeed) { vx *= MaxSpeed / speed; vz *= MaxSpeed / speed; }
+        }
+
+        public StormSnapshot Capture()
+        {
+            return new StormSnapshot { startsAt = StartsAt, water = Water, pumpedAt = PumpedAt, floodedAt = FloodedAt,
+                leaks = (double[])leaks.Clone(), floods = Floods };
+        }
+
+        public void Restore(StormSnapshot state)
+        {
+            if (state.leaks == null || state.leaks.Length != LeakCount || !(state.water >= 0 && state.water <= 1)
+                || double.IsNaN(state.startsAt) || double.IsInfinity(state.startsAt)) throw new ArgumentException("Invalid storm snapshot");
+            StartsAt = state.startsAt; Water = state.water; PumpedAt = state.pumpedAt; FloodedAt = state.floodedAt; Floods = state.floods;
+            Array.Copy(state.leaks, leaks, LeakCount);
+        }
+    }
+}

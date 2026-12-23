@@ -40,9 +40,10 @@ namespace TradeWinds
                 var item = hit.collider.GetComponentInParent<PickableItem>();
                 var ladder = hit.collider.GetComponentInParent<LadderInteraction>();
                 var helm = hit.collider.GetComponentInParent<HelmInteraction>();
-                if (hit.collider.isTrigger && ladder == null && helm == null) continue;
+                var station = hit.collider.GetComponentInParent<ShipStation>();
+                if (hit.collider.isTrigger && ladder == null && helm == null && station == null) continue;
                 var board = hit.collider.GetComponentInParent<ContractBoard>();
-                nearest = hit.distance; target = item != null ? (Component)item : ladder != null ? (Component)ladder : helm != null ? (Component)helm : board;
+                nearest = hit.distance; target = item != null ? (Component)item : ladder != null ? (Component)ladder : helm != null ? (Component)helm : board != null ? (Component)board : station;
             }
             return target;
         }
@@ -60,6 +61,18 @@ namespace TradeWinds
             if (target is HelmInteraction helm) return helm.TryBegin(actor);
             if (target is ContractBoard board) { board.Trade.Deliver(board); return true; }
             return false;
+        }
+
+        // Held every tick, so several sailors at one leak finish sooner.
+        public void Work(float dt)
+        {
+            if (HeldItem == null && FindTarget() is ShipStation station) station.Storm.Work(station, dt);
+        }
+
+        public void ToggleLashing()
+        {
+            if (HeldItem != null || !(FindTarget() is PickableItem item)) return;
+            if (item.State == CargoState.Secured) item.Unlash(); else item.Lash();
         }
 
         public void Choose(int choice)

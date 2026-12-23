@@ -31,9 +31,10 @@ namespace TradeWinds
             var trade = gameObject.AddComponent<TradeManager>(); trade.Initialize(ship, cargo);
             HarborSetup.Install(ship, trade, crewMaterial);
             scenePlayer.Initialize(ship, sceneCamera);
+            var storm = gameObject.AddComponent<StormManager>(); storm.Initialize(ship, trade, cargo, sceneCamera, crewMaterial);
             gameObject.AddComponent<VoyageFeedback>().Initialize(sceneCamera, scenePlayer, cargo);
-            gameObject.AddComponent<CoopSession>().Initialize(ship, scenePlayer, cargo, trade, crewMaterial);
-            gameObject.AddComponent<PrototypeHud>().Initialize(ship, scenePlayer, trade);
+            gameObject.AddComponent<CoopSession>().Initialize(ship, scenePlayer, cargo, trade, storm, crewMaterial);
+            gameObject.AddComponent<PrototypeHud>().Initialize(ship, scenePlayer, trade, storm);
             Debug.Log("First Voyage ready: ship, ocean, three islands, walking, jumping and co-op lobby.");
         }
 
