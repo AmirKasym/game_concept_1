@@ -26,6 +26,7 @@ namespace TradeWinds
             if (ship == null) return;
             Application.targetFrameRate = 60;
             Time.fixedDeltaTime = 0.02f;
+            ExtendOcean();
             PickableItem[] cargo = ShipPhysicsSetup.Install(ship, transform, sceneCargo, crewMaterial);
             EnvironmentSetup.Install(transform, ship, crewMaterial);
             var trade = gameObject.AddComponent<TradeManager>(); trade.Initialize(ship, cargo);
@@ -169,6 +170,21 @@ namespace TradeWinds
             sceneCargo = cargo; crewMaterial = red;
             camera.transform.position = ship.transform.TransformPoint(new Vector3(1.5f, 3.8f, -4.6f));
             camera.transform.rotation = Quaternion.Euler(8, 0, 0);
+        }
+
+        // The spyglass sees past the detailed grid: stretch its outer ring to the horizon.
+        private void ExtendOcean()
+        {
+            if (ocean == null) return;
+            var mesh = ocean.GetComponent<MeshFilter>().mesh; // A runtime copy; the baked asset stays as it is.
+            ownedAssets.Add(mesh);
+            var vertices = mesh.vertices; float edge = mesh.bounds.extents.x - 1;
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                if (Mathf.Abs(vertices[i].x) >= edge) vertices[i].x *= 4;
+                if (Mathf.Abs(vertices[i].z) >= edge) vertices[i].z *= 4;
+            }
+            mesh.vertices = vertices; mesh.bounds = new Bounds(Vector3.zero, new Vector3(3072, 10, 3072));
         }
 
         private void LateUpdate()

@@ -123,13 +123,15 @@ namespace TradeWinds
         // Calm-sea tilt stays below the static limit, so crates only wander in rough weather.
         public static void Slide(ref double vx, ref double vz, double gx, double gz, double dt)
         {
-            const double Boost = 2, Hold = 1, Drag = 0.5, MaxSpeed = 4; // Boost exaggerates tilt for readable chaos.
+            const double Boost = 2, Hold = 1, Drag = 0.5, Grip = 2.5, MaxSpeed = 4; // Boost exaggerates tilt for readable chaos.
             gx *= Boost; gz *= Boost;
             double speed = Math.Sqrt(vx * vx + vz * vz);
-            if (speed < 0.05 && gx * gx + gz * gz < Hold * Hold) { vx = vz = 0; return; }
+            bool holds = gx * gx + gz * gz < Hold * Hold;
+            if (speed < 0.05 && holds) { vx = vz = 0; return; }
             if (speed > 0)
             {
-                double kept = Math.Max(0, speed - Drag * dt) / speed;
+                // Below the static limit a crate that was dropped or pushed must stop, not coast on every wave.
+                double kept = Math.Max(0, speed - (holds ? Grip : Drag) * dt) / speed;
                 vx *= kept; vz *= kept;
             }
             vx += gx * dt; vz += gz * dt;

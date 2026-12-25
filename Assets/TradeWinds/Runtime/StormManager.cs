@@ -88,8 +88,9 @@ namespace TradeWinds
             float level = Level;
             Shader.SetGlobalFloat("_StormLevel", level);
             RenderSettings.fogColor = Color.Lerp(fogColor, new Color(0.3f, 0.36f, 0.39f), level);
-            RenderSettings.fogStartDistance = Mathf.Lerp(fogStart, 35, level);
-            RenderSettings.fogEndDistance = Mathf.Lerp(fogEnd, 190, level); // Harbours stay visible from mid-channel.
+            float sight = DeckPlayer.SightOf(view);
+            RenderSettings.fogStartDistance = Mathf.Lerp(fogStart, 35, level) * sight;
+            RenderSettings.fogEndDistance = Mathf.Lerp(fogEnd, 190, level) * sight; // Harbours stay visible from mid-channel.
             float dim = Mathf.Lerp(1, 0.55f, level);
             RenderSettings.ambientSkyColor = ambientSky * dim; RenderSettings.ambientEquatorColor = ambientEquator * dim; RenderSettings.ambientGroundColor = ambientGround * dim;
             if (RenderSettings.sun != null) RenderSettings.sun.intensity = sunIntensity * Mathf.Lerp(1, 0.25f, level);

@@ -14,6 +14,7 @@ namespace TradeWinds
         public float SailChange { get; set; }
         public bool Paused { get; set; }
         public ShipActor Helmsman { get; private set; }
+        public Collider Obstacle { get; private set; } // The last shore the hull ran into.
         private Vector3 linearVelocity, angularVelocity;
         private bool hasPreviousPose;
         [SerializeField] private Transform wheel;
@@ -21,7 +22,7 @@ namespace TradeWinds
         [SerializeField] private Vector3[] islands;
         [SerializeField] private Transform[] detailedIslandRoots = System.Array.Empty<Transform>();
         private readonly List<Transform> extraShores = new List<Transform>();
-        private readonly Collider[] shoreHits = new Collider[64];
+        private readonly Collider[] shoreHits = new Collider[256];
 
         public IReadOnlyList<Transform> IslandRoots { get { return detailedIslandRoots; } }
         public void AddShore(Transform shore) { extraShores.Add(shore); }
@@ -44,7 +45,9 @@ namespace TradeWinds
             State.Step(Time.fixedDeltaTime, Steering, SailChange);
             // Mooring follows a path that is clear by construction.
             if (State.Mooring != MooringPhase.None) { UpdatePresentation(); Physics.SyncTransforms(); return; }
-            if (TouchesDetailedShore()) State.StopAtObstacle(x, z, previousHeading);
+            // A ship at rest already lies in a clear pose; checking it again could only invent an obstacle.
+            bool moved = State.X != x || State.Z != z || State.Heading != previousHeading;
+            if (moved && TouchesDetailedShore()) State.StopAtObstacle(x, z, previousHeading);
             foreach (Vector3 island in islands)
             {
                 var delta = new Vector2((float)State.X - island.x, (float)State.Z - island.z);
@@ -67,9 +70,9 @@ namespace TradeWinds
             for (int i = 0; i < count; i++)
             {
                 foreach (var root in detailedIslandRoots)
-                    if (root != null && shoreHits[i].transform.IsChildOf(root)) return true;
+                    if (root != null && shoreHits[i].transform.IsChildOf(root)) { Obstacle = shoreHits[i]; return true; }
                 foreach (var root in extraShores)
-                    if (root != null && shoreHits[i].transform.IsChildOf(root)) return true;
+                    if (root != null && shoreHits[i].transform.IsChildOf(root)) { Obstacle = shoreHits[i]; return true; }
             }
             // A saturated query cannot establish that the next pose is clear.
             return count == shoreHits.Length;

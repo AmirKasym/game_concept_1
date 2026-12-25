@@ -69,12 +69,12 @@ namespace TradeWinds
         private static readonly TradeGood Iron = new TradeGood("Железо", "тяжёлое, но прочное", 25, 50, 0, 0);
         // Grouped by origin port, ContractsPerPort each, in the order shown on the board.
         public static readonly TradeContract[] Contracts = {
-            new TradeContract(0, 1, Fish, 4, 300),
-            new TradeContract(0, 1, Glass, 3, 360),
-            new TradeContract(0, 1, Iron, 5, 420),
-            new TradeContract(1, 0, Fruit, 4, 300),
-            new TradeContract(1, 0, Glass, 4, 390),
-            new TradeContract(1, 0, Iron, 6, 480)
+            new TradeContract(0, 1, Fish, 4, 340),
+            new TradeContract(0, 1, Glass, 3, 380),
+            new TradeContract(0, 1, Iron, 5, 480),
+            new TradeContract(1, 0, Fruit, 4, 390),
+            new TradeContract(1, 0, Glass, 4, 450),
+            new TradeContract(1, 0, Iron, 6, 540)
         };
 
         public const int SaveVersion = 1, Sails = 0, Hull = 1, Pump = 2, IceBox = 3;

@@ -5,7 +5,7 @@ Runtime component: `Assets/TradeWinds/Runtime/IslandSceneDeployer.cs`. Target: U
 ## Ready-to-use setup
 
 1. Drag `Assets/TradeWinds/Art/IslandIntegration/IslandDeployment.prefab` into the scene once.
-2. Set Lighthouse and Market Harbor positions, Euler rotations and uniform scales in the Inspector. Values are local to the deployer. Defaults: lighthouse (-85, 0, 70), market (85, 0, 70), rotations zero, scales one. The deployer and all its parents must have unit scale.
+2. Set Lighthouse and Market Harbor positions, Euler rotations and uniform scales in the Inspector. Values are local to the deployer. Defaults: lighthouse (-85, 0, 70), market (350, 0, 70), rotations zero, scales one. The deployer and all its parents must have unit scale.
 3. Assign an existing water MeshRenderer if required, or leave it empty to create the subdivided water plane. The prefab already references `LowPolyIslandWater.mat` and the ground physics material.
 4. Enter Play. `Start` deploys both islands once. Public `Deploy()` is idempotent; `Clear()` removes the owned objects and restores an externally assigned water renderer's previous material.
 

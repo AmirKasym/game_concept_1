@@ -20,7 +20,7 @@ namespace TradeWinds
 
         [SerializeField] private bool deployOnStart = true;
         [SerializeField] private IslandPlacement lighthouse = new IslandPlacement { position = new Vector3(-85, 0, 70) };
-        [SerializeField] private IslandPlacement marketHarbor = new IslandPlacement { position = new Vector3(85, 0, 70) };
+        [SerializeField] private IslandPlacement marketHarbor = new IslandPlacement { position = new Vector3(350, 0, 70) };
         [SerializeField, Range(0, 31)] private int islandLayer;
         [SerializeField] private PhysicsMaterial groundPhysicsMaterial;
         [Header("Water (URP)")]

@@ -12,7 +12,7 @@ using UnityEngine.Rendering.Universal;
 namespace TradeWinds
 {
     // Opt-in test driver. Exercises the actual keyboard controller in separate players.
-    public sealed class VoyageSmokeTest : MonoBehaviour
+    public sealed partial class VoyageSmokeTest : MonoBehaviour
     {
         private string role, output;
         private Keyboard keyboard;
@@ -47,9 +47,12 @@ namespace TradeWinds
             InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
 #endif
             keyboard = InputSystem.AddDevice<Keyboard>(); keyboard.MakeCurrent();
-            player.SetPaused(false);
+            player.KeepRunningUnfocused = true; player.SetPaused(false);
             if (role == "campaign-buy") { yield return RunCampaignBuy(); yield break; }
             if (role == "campaign-verify") { yield return RunCampaignVerify(); yield break; }
+            if (role == "voyage") { yield return RunVoyage(); yield break; }
+            if (role == "crew-host") { yield return RunCrewHost(); yield break; }
+            if (role == "crew-client") { yield return RunCrewClient(); yield break; }
             if (role == "systems") { yield return RunSystems(); yield break; }
             if (role == "water") { yield return RunWater(); yield break; }
             if (role == "storm") { yield return RunStorm(); yield break; }
@@ -194,10 +197,16 @@ namespace TradeWinds
             player.LookAtPoint(holdCargo.transform.position); yield return Keys(0.2f);
             yield return Keys(0.15f, Key.E); yield return Keys(0.4f);
             Check(actor.Interaction.HeldItem == holdCargo && !holdCargo.Body.isKinematic && holdCargo.transform.parent == null, "Secured cargo can be picked up again");
-            actor.Interaction.Release(false); yield return Keys(1.5f);
+            actor.Interaction.Release(false); yield return Keys(0.5f);
+            float landed = ship.transform.InverseTransformPoint(holdCargo.transform.position).z; yield return Keys(1);
             Check(holdCargo.State == CargoState.Loose, "Dropped cargo stays loose until lashed");
-            player.LookAtPoint(holdCargo.transform.position); yield return Keys(0.2f); yield return Keys(0.15f, Key.Q); yield return Keys(0.2f);
-            Check(holdCargo.State == CargoState.Secured && holdCargo.Body.isKinematic && holdCargo.transform.parent == ship.transform, "Q lashes cargo in the hold");
+            player.LookAtPoint(holdCargo.transform.position); yield return Keys(0.2f);
+            var aimed = actor.Interaction.FindTarget();
+            string before = " (landed at z " + landed.ToString("0.00") + ", before Q: aim " + (aimed == null ? "nothing" : aimed.name) + ", crate at " + ship.transform.InverseTransformPoint(holdCargo.transform.position).ToString("0.00")
+                + ", sliding " + (holdCargo.Body.linearVelocity - ship.GetPointVelocity(holdCargo.transform.position)).magnitude.ToString("0.00")
+                + ", in hold " + CargoHold.Contains(ship, holdCargo.transform.position) + ", sailor at " + actor.transform.localPosition.ToString("0.00") + ")";
+            yield return Keys(0.15f, Key.Q); yield return Keys(0.2f);
+            Check(holdCargo.State == CargoState.Secured && holdCargo.Body.isKinematic && holdCargo.transform.parent == ship.transform, "Q lashes cargo in the hold" + before);
 
             actor.Respawn(new Vector3(0, 2.2f, -6.3f)); yield return Keys(0.3f);
             player.LookAtPoint(ladder.transform.TransformPoint(new Vector3(0, 2.1f, 0))); yield return Keys(0.2f);
@@ -228,28 +237,30 @@ namespace TradeWinds
             yield return Keys(1);
             trade.Choose(board, 3); // Iron: the heaviest loose load.
             for (int i = 0; i < trade.State.Active.Count; i++)
-                trade.Crate(i).Body.position = ship.transform.TransformPoint(new Vector3(i < 2 ? -1 + i * 2 : -1.5f + (i - 2) * 1.5f, 2.6f, i < 2 ? 5.4f : 1.4f));
+                Move(trade.Crate(i), ship.transform.TransformPoint(new Vector3(i < 2 ? -1 + i * 2 : -1.5f + (i - 2) * 1.5f, 2.6f, i < 2 ? 5.4f : 1.4f)));
             yield return Keys(1);
             Check(trade.Crate(0).Lash() && trade.Crate(1).Lash() && !trade.Crate(2).Lash(), "Only crates in the hold can be lashed");
             Vector3 lashed = ship.transform.InverseTransformPoint(trade.Crate(0).transform.position);
             Vector3 loose = ship.transform.InverseTransformPoint(trade.Crate(2).transform.position);
             ship.State.Restore(new ShipSnapshot { z = -120, heading = 180, speed = 4, sail = 0.8, sway = 1, wind = 1, berth = -1 });
             ship.UpdatePresentation(); // Crates outside the hold are placed again: the ship was moved instantly.
-            for (int i = 2; i < trade.State.Active.Count; i++) { trade.Crate(i).Body.position = ship.transform.TransformPoint(new Vector3(-1.5f + (i - 2) * 1.5f, 2.6f, 1.4f)); trade.Crate(i).Body.linearVelocity = ship.GetPointVelocity(trade.Crate(i).Body.position); }
+            for (int i = 2; i < trade.State.Active.Count; i++) { Move(trade.Crate(i), ship.transform.TransformPoint(new Vector3(-1.5f + (i - 2) * 1.5f, 2.6f, 1.4f))); trade.Crate(i).Body.linearVelocity = ship.GetPointVelocity(trade.Crate(i).Body.position); }
             actor.Respawn(new Vector3(-1.3f, 2.2f, -3.6f));
             yield return Keys(3);
             Check(Vector3.Distance(loose, ship.transform.InverseTransformPoint(trade.Crate(2).transform.position)) < 1, "Loose crate rides with the deck in calm water");
             float travelled = 0; Vector3 previous = ship.transform.InverseTransformPoint(trade.Crate(2).transform.position);
-            float end = Time.time + 45;
+            float end = Time.time + 45; string left = "";
             while (Time.time < end)
             {
                 yield return Keys(0.1f);
                 Vector3 now = ship.transform.InverseTransformPoint(trade.Crate(2).transform.position);
-                travelled += Vector3.Distance(previous, now); previous = now;
+                travelled += Vector3.Distance(previous, now);
+                if (left == "" && !ship.OnDeck(trade.Crate(2).transform.position)) left = ", left the deck from " + previous.ToString("0.00") + " to " + now.ToString("0.00");
+                previous = now;
             }
             Check(storm.Level > 0.9f, "Storm reaches full strength");
             Check(travelled > 2, "Loose crate slides in the storm: " + travelled);
-            Check(ship.OnDeck(trade.Crate(2).transform.position), "Sliding crate stays inside the bulwark");
+            Check(ship.OnDeck(trade.Crate(2).transform.position), "Sliding crate stays inside the bulwark" + left);
             Check(Vector3.Distance(lashed, ship.transform.InverseTransformPoint(trade.Crate(0).transform.position)) < 0.01f, "Lashed crate does not move");
             Check(storm.State.OpenLeaks > 0 && storm.State.Water > 0, "Leak opens and water rises");
             yield return Capture("storm-deck.png");
@@ -290,7 +301,7 @@ namespace TradeWinds
                 Check(trade.CountAshore(from) == count, label + "all crates rest on the pier: " + trade.CountAshore(from));
                 Check(trade.State.Condition(0, trade.Clock) > 0.99, label + "appearing does not damage goods");
                 player.LookAtPoint(trade.Crate(0).transform.position);
-                for (int i = 0; i < count; i++) trade.Crate(i).Body.position = to.CratePosition(i);
+                for (int i = 0; i < count; i++) Move(trade.Crate(i), to.CratePosition(i));
                 yield return Keys(1.5f);
                 yield return StandAt(actor, to); yield return Keys(0.15f, Key.E); yield return Keys(0.5f);
                 Check(trade.State.HasResult && trade.State.Result.delivered == count && trade.State.Money > money, label + "delivery paid, money " + money + " -> " + trade.State.Money);
@@ -318,7 +329,7 @@ namespace TradeWinds
             yield return StandAt(actor, from); yield return Keys(0.15f, Key.Digit2); yield return Keys(1.5f);
             Check(trade.State.Active != null, "Contract taken");
             Check(!File.Exists(save), "An unfinished contract is not saved");
-            for (int i = 0; trade.State.Active != null && i < trade.State.Active.Count; i++) trade.Crate(i).Body.position = to.CratePosition(i);
+            for (int i = 0; trade.State.Active != null && i < trade.State.Active.Count; i++) Move(trade.Crate(i), to.CratePosition(i));
             yield return Keys(1.5f);
             yield return StandAt(actor, to); yield return Keys(0.15f, Key.E); yield return Keys(0.5f);
             Check(trade.State.Money > 250 && File.Exists(save), "Delivery is paid and saved, money " + trade.State.Money);
@@ -344,6 +355,9 @@ namespace TradeWinds
             Check(JsonUtility.ToJson(trade.State.CaptureCampaign()) == expected, "R keeps the saved campaign");
             Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": campaign verify failures=" + systemFailures + "\n" + systemResults);
         }
+
+        // Body and transform together: a transform changed earlier in the frame would override the body alone.
+        private static void Move(PickableItem item, Vector3 position) { item.transform.position = position; item.Body.position = position; }
 
         private IEnumerator StandAt(ShipActor actor, ContractBoard board)
         {

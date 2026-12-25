@@ -182,7 +182,7 @@ internal static class ShipSimulationTests
             Expect(trade.Result.gross == 160 && trade.Result.damageLoss == 52 && trade.Result.net == 108, "Fish " + trade.Result.net);
             trade.Reset(); trade.Take(0, 1, 0); trade.Hit(0, TradeVoyage.SafeImpact); Expect(trade.Condition(0, 0) == 1, "Gentle drop hurt");
             trade.Hit(0, 9); Expect(Math.Abs(trade.Condition(0, 0) - 0.4) < 1e-9, "Glass survived a throw");
-            var two = All(); two[2] = false; trade.Deliver(1, two, 361);
+            var two = All(); two[2] = false; trade.Deliver(1, two, TradeVoyage.Offer(0, 1).Seconds + 1);
             Expect(trade.Result.late && trade.Result.delivered == 2 && trade.Result.damageLoss == 48 && trade.Result.lateLoss == 56 && trade.Result.missingFine == 40 && trade.Result.net == 16, "Glass " + trade.Result.net);
         });
         Run("Abandoning fines the crew but never leaves a debt", delegate {
@@ -251,6 +251,19 @@ internal static class ShipSimulationTests
             var storm = new StormVoyage(2); storm.Step(0.02, 0.02, 0.5, true, 1);
             Expect(!storm.Slam(25, 3, 1), "Slam in calm water"); double clock = 30;
             Expect(!storm.Slam(8, 2, clock) && storm.Slam(25, 2.1, clock) && storm.OpenLeaks == 1 && !storm.Slam(25, 3, clock + 1), "Slam rules");
+        });
+        Run("A nudged crate comes to rest in calm water", delegate {
+            for (int start = 0; start < 60; start++) {
+                double vx = 0.4, vz = -0.4, travelled = 0;
+                for (int i = 0; i < 1000; i++) {
+                    double t = start + i * 0.02; // At anchor, sea as ShipController scales it in calm weather.
+                    double pitch = (ShipSimulation.WaveHeight(0, 5, t, 0.6) - ShipSimulation.WaveHeight(0, -5, t, 0.6)) / 10;
+                    double roll = (ShipSimulation.WaveHeight(2, 0, t, 0.6) - ShipSimulation.WaveHeight(-2, 0, t, 0.6)) / 4;
+                    StormVoyage.Slide(ref vx, ref vz, -9.81 * roll, -9.81 * pitch, 0.02);
+                    travelled += Math.Sqrt(vx * vx + vz * vz) * 0.02;
+                }
+                Expect(vx == 0 && vz == 0 && travelled < 0.3, "Still moving after " + travelled + " m, start " + start);
+            }
         });
         Run("Crates hold in calm water and slide in a storm", delegate {
             foreach (double strength in new[] { 0.6, 1.8 }) {

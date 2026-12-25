@@ -20,6 +20,10 @@ namespace TradeWinds
         private readonly RaycastHit[] hits = new RaycastHit[32];
         private string prompt = "", helmHint = "", heading = "000", speed = "0.0";
         private float nextTextUpdate, confirmUntil;
+        private string nextStep = "", sighted = "";
+        private bool hideGuide;
+        private Texture2D lens;
+        private GUIStyle small;
 
         public void Initialize(ShipController controller, DeckPlayer deckPlayer, TradeManager tradeManager, StormManager stormManager)
         {
@@ -30,12 +34,17 @@ namespace TradeWinds
         }
         private void Update()
         {
-            if (player == null || Time.unscaledTime < nextTextUpdate) return;
+            if (player == null) return;
+            var keyboard = UnityEngine.InputSystem.Keyboard.current;
+            if (keyboard != null && !player.Paused && keyboard.hKey.wasPressedThisFrame) hideGuide = !hideGuide;
+            if (Time.unscaledTime < nextTextUpdate) return;
             nextTextUpdate = Time.unscaledTime + 0.08f;
             heading = ship.State.Heading.ToString("000"); speed = (System.Math.Abs(ship.State.Speed) * 1.944).ToString("0.0") + (ship.State.Speed < -0.05 && ship.State.Mooring == MooringPhase.None ? " уз назад" : " уз");
             helmHint = player.AtHelm ? ship.HelmHint : "";
             prompt = ""; action = ""; board = null; DescribeTrade(); DescribeStorm();
-            if (player.Paused || player.ExternalView) return;
+            nextStep = hideGuide ? "" : VoyageGuide.NextStep(ship, player, trade);
+            sighted = player.Spyglass ? DescribeSight() : "";
+            if (player.Paused || player.ExternalView || player.Spyglass) return;
             var camera = player.View;
             Component target = PlayerInteraction.FindTarget(camera.transform.position, camera.transform.forward, hits);
             if (target is PickableItem item && !item.isCarried)             {
@@ -52,6 +61,18 @@ namespace TradeWinds
             else if (target is LadderInteraction ladder) prompt = ladder.IsRescueRope ? "зацепиться за канат" : "встать на трап";
             else if (target is HelmInteraction && player.NearHelm) prompt = player.AtHelm ? "отпустить штурвал" : "взяться за штурвал";
         }
+        private string DescribeSight()
+        {
+            var eye = player.View.transform;
+            for (int i = 0; i < TradeVoyage.Ports.Length; i++)
+            {
+                if (!VoyageGuide.TryPort(ship, i, out Vector3 place)) continue;
+                if (Mathf.Abs(Mathf.DeltaAngle(eye.eulerAngles.y, VoyageGuide.Bearing(eye.position, place))) > 8) continue;
+                return TradeVoyage.Ports[i] + "   " + Mathf.RoundToInt(VoyageGuide.Distance(eye.position, place)) + " м\n" + VoyageGuide.Market(trade.State, i);
+            }
+            return "";
+        }
+
         private string Condition(PickableItem item)
         {
             int index = trade.IndexOf(item);
@@ -147,6 +168,13 @@ namespace TradeWinds
             if (player.Paused) DrawPause();
             else
             {
+                if (player.Spyglass) DrawLens();
+                DrawCompass();
+                if (nextStep.Length > 0)
+                {
+                    Fill(new Rect(436, 72, 472, 44), new Color(0.02f, 0.04f, 0.045f, 0.5f));
+                    GUI.Label(new Rect(442, 72, 460, 44), nextStep, small);
+                }
                 Fill(new Rect(24, 654, 220, 42), new Color(0.02f, 0.04f, 0.045f, 0.65f));
                 GUI.Label(new Rect(36, 664, 204, 24), heading + "°   |   " + speed, label);
                 if (helmHint.Length > 0)
@@ -168,6 +196,63 @@ namespace TradeWinds
             }
             GUI.matrix = original;
         }
+        // A strip centred on the view: named points, ports and their distance.
+        private void DrawCompass()
+        {
+            const float left = 436, width = 472, span = 120;
+            Fill(new Rect(left, 24, width, 44), new Color(0.02f, 0.04f, 0.045f, 0.65f));
+            float yaw = player.View.transform.eulerAngles.y;
+            for (int degrees = 0; degrees < 360; degrees += 15)
+            {
+                float offset = Mathf.DeltaAngle(yaw, degrees) / span;
+                if (Mathf.Abs(offset) > 0.47f) continue;
+                float x = left + width * (0.5f + offset); string point = VoyageGuide.PointAt(degrees);
+                Fill(new Rect(x - 0.5f, 24, 1, point == null ? 5 : 9), new Color(1, 1, 1, 0.6f));
+                if (point != null) GUI.Label(new Rect(x - 20, 31, 40, 18), point, small);
+            }
+            int target = trade.State.Active == null ? -1 : trade.State.Active.Destination;
+            Vector3 eye = player.View.transform.position;
+            for (int i = 0; i < TradeVoyage.Ports.Length; i++)
+            {
+                if (!VoyageGuide.TryPort(ship, i, out Vector3 place)) continue;
+                // A port outside the strip waits at the nearer edge, so it can always be found.
+                float offset = Mathf.Clamp(Mathf.DeltaAngle(yaw, VoyageGuide.Bearing(eye, place)) / span, -0.5f, 0.5f);
+                float x = left + width * (0.5f + offset);
+                Color color = i == target ? new Color(1, 0.78f, 0.25f) : new Color(0.55f, 0.85f, 0.95f);
+                Fill(new Rect(x - 2, 24, 4, 25), color);
+                Color original = GUI.contentColor; GUI.contentColor = color;
+                var area = new Rect(Mathf.Clamp(x - 100, left, left + width - 200), 49, 200, 18);
+                small.alignment = offset <= -0.28f ? TextAnchor.MiddleLeft : offset >= 0.28f ? TextAnchor.MiddleRight : TextAnchor.MiddleCenter;
+                GUI.Label(area, TradeVoyage.Ports[i] + " " + Mathf.RoundToInt(VoyageGuide.Distance(eye, place)) + " м", small);
+                small.alignment = TextAnchor.MiddleCenter; GUI.contentColor = original;
+            }
+            Fill(new Rect(left + width / 2 - 1, 24, 2, 25), Color.white);
+        }
+
+        private void DrawLens()
+        {
+            if (lens == null)
+            {
+                const int size = 256;
+                lens = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "Spyglass lens", wrapMode = TextureWrapMode.Clamp };
+                var pixels = new Color32[size * size];
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        float radius = new Vector2(x - (size - 1) / 2f, y - (size - 1) / 2f).magnitude / (size / 2f);
+                        pixels[y * size + x] = new Color32(0, 0, 0, (byte)(255 * Mathf.SmoothStep(0, 1, (radius - 0.86f) / 0.1f)));
+                    }
+                lens.SetPixels32(pixels); lens.Apply();
+            }
+            GUI.DrawTexture(new Rect(280, 0, 720, 720), lens);
+            // Wide enough to cover the borders of any screen shape.
+            Fill(new Rect(-2000, -1000, 2281, 2720), Color.black); Fill(new Rect(999, -1000, 2281, 2720), Color.black);
+            Fill(new Rect(280, -1000, 720, 1001), Color.black); Fill(new Rect(280, 719, 720, 1001), Color.black);
+            if (sighted.Length == 0) return;
+            Fill(new Rect(380, 560, 520, 60), new Color(0.02f, 0.04f, 0.045f, 0.75f));
+            GUI.Label(new Rect(384, 562, 512, 56), sighted, promptStyle);
+        }
+
         private void Panel(string heading, string text, Rect area)
         {
             Fill(area, new Color(0.025f, 0.035f, 0.04f, 0.88f));
@@ -181,7 +266,7 @@ namespace TradeWinds
             GUI.Label(new Rect(32, 82, 800, 28), player.Session.Active ? "Сетевая игра продолжается" : "Первый рейс", muted);
             GUI.Label(new Rect(32, 144, 360, 32), "Управление", title);
             GUI.Label(new Rect(32, 194, 365, 430),
-                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие, положить ящик\nЛКМ   Бросить ящик\nQ   Привязать / отвязать груз\nE удерживать   Помпа, заделать течь\n1–4 у доски   Контракты, верфь\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
+                "WASD / стрелки   Движение\nМышь   Осмотреться\nSpace   Прыжок / грести вверх\nShift   Бег / нырять\nE / F   Взаимодействие, положить ящик\nЛКМ   Бросить ящик\nQ   Привязать / отвязать груз\nE удерживать   Помпа, заделать течь\n1–4 у доски   Контракты, верфь\nW / S   Подъём / спуск по трапу\nSpace на трапе   Сойти\nW / S у штурвала   Парус / задний ход\nA / D у штурвала   Руль\nB у штурвала   Якорь / швартовка\nE у штурвала   Отпустить\nTab   Камера от третьего лица\nV   Вид корабля\nZ / ПКМ удерживать   Подзорная труба\nH   Скрыть / показать подсказку\nR   Начать сначала (соло)\nESC   Закрыть меню", label);
             GUI.Label(new Rect(435, 144, 420, 32), "Настройки", title);
             GUI.Label(new Rect(435, 200, 420, 24), "Чувствительность мыши", label);
             player.Sensitivity = GUI.HorizontalSlider(new Rect(435, 238, 390, 20), player.Sensitivity, 0.04f, 0.3f);
@@ -213,6 +298,7 @@ namespace TradeWinds
             muted = new GUIStyle(label) { fontSize = 14 }; muted.normal.textColor = new Color(0.72f, 0.77f, 0.78f);
             promptStyle = new GUIStyle(label) { alignment = TextAnchor.MiddleCenter };
             button = new GUIStyle(GUI.skin.button) { fontSize = 16 };
+            small = new GUIStyle(label) { fontSize = 13, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(4, 4, 0, 0) };
         }
         private static void Fill(Rect rect, Color color)
         {
@@ -220,6 +306,7 @@ namespace TradeWinds
         }
         private void OnDestroy()
         {
+            if (lens != null) Destroy(lens);
             if (pipeline != null) { pipeline.renderScale = originalScale; pipeline.shadowDistance = originalShadows; }
         }
     }

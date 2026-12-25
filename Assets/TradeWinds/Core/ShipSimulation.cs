@@ -75,6 +75,7 @@ namespace TradeWinds
         }
 
         public void SetBerths(MooringBerth[] value) { berths = value ?? new MooringBerth[0]; }
+        public int BerthCount { get { return berths.Length; } }
         public MooringBerth BerthAt(int index) { return berths[index]; }
 
         public void ToggleAnchor() { if (Mooring == MooringPhase.None) Anchored = !Anchored; }

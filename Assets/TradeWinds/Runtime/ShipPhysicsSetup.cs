@@ -18,6 +18,8 @@ namespace TradeWinds
             }
             foreach (int side in new[] { -1, 1 })
                 MakeBox("Stern rail beside boarding gap", ship.transform, new Vector3(side * 1.85f, 2.7f, -7.5f), new Vector3(2.3f, 1, 0.2f), material, new Color(0.08f, 0.2f, 0.22f), true);
+            // Low enough to step over, high enough to keep a sliding crate out of the boarding gap.
+            MakeBox("Boarding gap sill", ship.transform, new Vector3(0, 2.27f, -7.5f), new Vector3(1.4f, 0.28f, 0.2f), material, new Color(0.42f, 0.27f, 0.14f), true);
             var deckZone = new GameObject("ShipPlatformZone").AddComponent<BoxCollider>();
             deckZone.transform.SetParent(ship.transform, false); deckZone.center = new Vector3(0, 4, -0.3f); deckZone.size = new Vector3(6.6f, 6, 15.3f);
             deckZone.gameObject.AddComponent<ShipPlatformZone>().Configure(ship);

@@ -22,6 +22,12 @@ namespace TradeWinds
         public float LookYaw { get { return yaw; } }
         public Camera View { get { return view; } }
         public bool IsGrounded { get { return Session != null && Session.Active ? networkGrounded : OfflineActor != null && OfflineActor.Grounded; } }
+        // Spyglass: a narrow view that reaches further through haze and rain.
+        private const float NormalView = 72, SpyglassView = 13, SpyglassSight = 2, NormalReach = 450;
+        public bool Spyglass { get; private set; }
+        private float spyglassZoom;
+        public static float SightOf(Camera camera)
+        { return camera == null ? 1 : Mathf.Lerp(1, SpyglassSight, Mathf.InverseLerp(NormalView, SpyglassView, camera.fieldOfView)); }
         private bool networkGrounded;
         private ShipController ship;
         private Camera view;
@@ -46,10 +52,11 @@ namespace TradeWinds
             if (Aboard) yaw += Mathf.DeltaAngle(previousHeading, heading);
             previousHeading = heading;
             if (keyboard.escapeKey.wasPressedThisFrame) SetPaused(!Paused);
-            if (Paused) { pending = new CrewInput { yaw = yaw, pitch = pitch }; if (Session != null) Session.SetInput(pending); return; }
+            if (Paused) { pending = new CrewInput { yaw = yaw, pitch = pitch }; Spyglass = false; if (Session != null) Session.SetInput(pending); return; }
+            Spyglass = (keyboard.zKey.isPressed || (mouse != null && mouse.rightButton.isPressed)) && !ExternalView && !Climbing;
             if (mouse != null && Cursor.lockState == CursorLockMode.Locked)
             {
-                Vector2 look = mouse.delta.ReadValue() * Sensitivity;
+                Vector2 look = mouse.delta.ReadValue() * Sensitivity * (view.fieldOfView / NormalView);
                 yaw += look.x; pitch = Mathf.Clamp(pitch - look.y, -65, 70);
             }
             if (keyboard.tabKey.wasPressedThisFrame) { ExternalView = !ExternalView; Overview = false; }
@@ -106,6 +113,9 @@ namespace TradeWinds
         private void LateUpdate()
         {
             if (ship == null || OfflineActor == null) return;
+            spyglassZoom = Mathf.MoveTowards(spyglassZoom, Spyglass ? 1 : 0, Time.unscaledDeltaTime * 6);
+            view.fieldOfView = Mathf.Lerp(NormalView, SpyglassView, spyglassZoom);
+            view.farClipPlane = NormalReach * SightOf(view);
             Vector3 feet = WorldPosition;
             if (Overview)
             {
@@ -144,7 +154,8 @@ namespace TradeWinds
             OfflineActor.Respawn(new Vector3(1.5f, 2.2f, -4.6f));
             if (Session != null) Session.ResetCargo();
         }
-        private void OnApplicationFocus(bool focus) { if (!focus && ship != null) SetPaused(true); }
+        public bool KeepRunningUnfocused { get; set; } // Automatic checks run in several windows at once.
+        private void OnApplicationFocus(bool focus) { if (!focus && !KeepRunningUnfocused && ship != null) SetPaused(true); }
         private void OnDisable() { LockCursor(false); }
         private void OnDestroy() { if (OfflineActor != null) Destroy(OfflineActor.gameObject); }
         private static void LockCursor(bool locked)
