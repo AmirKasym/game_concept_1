@@ -29,9 +29,12 @@ namespace TradeWinds
         {
             string[] args = Environment.GetCommandLineArgs();
             int index = Array.IndexOf(args, "--voyage-smoke");
+            // Unlike --voyage-smoke this one uses the real campaign file, so it needs its own switch.
+            bool campaign = index < 0;
+            if (campaign) index = Array.IndexOf(args, "--campaign-smoke");
             if (index < 0 || index + 2 >= args.Length) return;
             var runner = new GameObject("Opt-in voyage smoke test").AddComponent<VoyageSmokeTest>();
-            runner.role = args[index + 1]; runner.output = args[index + 2];
+            runner.role = campaign ? "campaign-" + args[index + 1] : args[index + 1]; runner.output = args[index + 2];
         }
 
         private IEnumerator Start()
@@ -45,6 +48,8 @@ namespace TradeWinds
 #endif
             keyboard = InputSystem.AddDevice<Keyboard>(); keyboard.MakeCurrent();
             player.SetPaused(false);
+            if (role == "campaign-buy") { yield return RunCampaignBuy(); yield break; }
+            if (role == "campaign-verify") { yield return RunCampaignVerify(); yield break; }
             if (role == "systems") { yield return RunSystems(); yield break; }
             if (role == "water") { yield return RunWater(); yield break; }
             if (role == "storm") { yield return RunStorm(); yield break; }
@@ -251,8 +256,13 @@ namespace TradeWinds
             var stations = FindObjectsByType<ShipStation>(FindObjectsSortMode.None);
             var pump = Array.Find(stations, value => value.Leak == ShipStation.Pump);
             player.LookAtPoint(pump.transform.TransformPoint(Vector3.up * 0.5f)); yield return Keys(0.2f);
+            Check(!storm.State.Pumping(storm.Clock), "Pump is idle before E is held");
+            double waterBefore = storm.State.Water, pumpStart = storm.Clock; int floodsBefore = storm.State.Floods;
             yield return Keys(2, Key.E);
-            Check(storm.State.Pumping(storm.Clock - 0.1), "Holding E works the pump");
+            double pumpSeconds = storm.Clock - pumpStart, inflow = storm.State.OpenLeaks * StormVoyage.LeakRate * pumpSeconds;
+            Check(storm.State.Pumping(storm.Clock), "Holding E works the pump");
+            double expected = Math.Max(0, waterBefore + inflow - 0.75 * StormVoyage.PumpRate * pumpSeconds);
+            Check(storm.State.Floods == floodsBefore && storm.State.Water <= expected, "Pump offsets the inflow, water: " + waterBefore + " -> " + storm.State.Water + ", limit " + expected);
             var leak = Array.Find(stations, value => value.Leak != ShipStation.Pump);
             Vector3 place = leak.transform.localPosition; actor.Respawn(new Vector3(place.x * 0.5f, 2.2f, place.z)); yield return Keys(0.3f);
             player.LookAtPoint(leak.transform.position); yield return Keys(0.2f);
@@ -293,6 +303,46 @@ namespace TradeWinds
                 yield return Capture("shipyard-" + port + ".png");
             }
             Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": trade failures=" + systemFailures + "\n" + systemResults);
+        }
+
+        // Earns and spends money through the real boards, then leaves the expected save for the next launch.
+        private IEnumerator RunCampaignBuy()
+        {
+            string save = Path.Combine(Application.persistentDataPath, "campaign.json");
+            if (File.Exists(save) || File.Exists(save + ".bak")) { Finish("FAIL: a campaign already exists, move it away first: " + save); yield break; }
+            var actor = player.OfflineActor; var trade = FindFirstObjectByType<TradeManager>();
+            var all = FindObjectsByType<ContractBoard>(FindObjectsSortMode.None);
+            var from = Array.Find(all, value => !value.Shipyard && value.Port == 0); var to = Array.Find(all, value => !value.Shipyard && value.Port == 1);
+            var yard = Array.Find(all, value => value.Shipyard && value.Port == 1);
+            yield return Keys(1);
+            yield return StandAt(actor, from); yield return Keys(0.15f, Key.Digit2); yield return Keys(1.5f);
+            Check(trade.State.Active != null, "Contract taken");
+            Check(!File.Exists(save), "An unfinished contract is not saved");
+            for (int i = 0; trade.State.Active != null && i < trade.State.Active.Count; i++) trade.Crate(i).Body.position = to.CratePosition(i);
+            yield return Keys(1.5f);
+            yield return StandAt(actor, to); yield return Keys(0.15f, Key.E); yield return Keys(0.5f);
+            Check(trade.State.Money > 250 && File.Exists(save), "Delivery is paid and saved, money " + trade.State.Money);
+            int money = trade.State.Money, cost = trade.State.UpgradePrice(TradeVoyage.Pump);
+            yield return StandAt(actor, yard); yield return Keys(0.15f, Key.Digit3); yield return Keys(0.3f);
+            Check(trade.State.Level(TradeVoyage.Pump) == 1 && trade.State.Money == money - cost, "Pump bought, money " + money + " -> " + trade.State.Money);
+            Check(File.Exists(save + ".bak"), "Previous save became the backup");
+            Directory.CreateDirectory(output);
+            File.WriteAllText(Path.Combine(output, "campaign-expected.json"), JsonUtility.ToJson(trade.State.CaptureCampaign()));
+            Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": campaign buy failures=" + systemFailures + "\n" + systemResults);
+        }
+
+        // Runs in a new process: everything must come from the file on disk.
+        private IEnumerator RunCampaignVerify()
+        {
+            var trade = FindFirstObjectByType<TradeManager>();
+            string expected = File.ReadAllText(Path.Combine(output, "campaign-expected.json"));
+            string loaded = JsonUtility.ToJson(trade.State.CaptureCampaign());
+            Check(loaded == expected, "Campaign after restart: " + loaded + " expected " + expected);
+            Check(trade.State.Level(TradeVoyage.Pump) == 1, "Pump upgrade survives the restart");
+            Check(trade.State.Active == null, "No contract is active after the restart");
+            yield return Keys(0.5f); yield return Keys(0.15f, Key.R); yield return Keys(0.5f);
+            Check(JsonUtility.ToJson(trade.State.CaptureCampaign()) == expected, "R keeps the saved campaign");
+            Finish((systemFailures == 0 ? "PASS" : "FAIL") + ": campaign verify failures=" + systemFailures + "\n" + systemResults);
         }
 
         private IEnumerator StandAt(ShipActor actor, ContractBoard board)

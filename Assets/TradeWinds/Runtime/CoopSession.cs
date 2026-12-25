@@ -112,12 +112,14 @@ namespace TradeWinds
             if (Active) return;
             transport.SetConnectionData("127.0.0.1", 7777, "0.0.0.0");
             PrepareSession();
-            foreach (var item in items) item.SetReplica(false);
+            foreach (var item in items) { item.SetReplica(false); item.GetComponent<CargoReplication>().PrepareSpawn(); }
             if (!network.StartHost()) { ReturnOffline(); Status = "Не удалось создать игру: порт 7777 занят?"; return; }
+            // StartHost already spawns existing instances of registered prefabs. A second Spawn is
+            // not harmless: NGO reports an error and leaves the crate unspawned on the host.
             foreach (var item in items)
             {
-                item.GetComponent<CargoReplication>().PrepareSpawn();
-                item.GetComponent<NetworkObject>().Spawn();
+                var cargo = item.GetComponent<NetworkObject>();
+                if (!cargo.IsSpawned) cargo.Spawn();
             }
             RegisterMessages();
             Status = "Хост открыт • порт 7777 • до 4 игроков";

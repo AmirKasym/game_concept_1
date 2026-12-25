@@ -146,7 +146,8 @@ namespace TradeWinds
             float roll = Mathf.Atan2(starboard - port, 4) * Mathf.Rad2Deg;
             Vector3 position = new Vector3(x, Height(x, z, t), z);
             Quaternion rotation = Quaternion.Euler(0, heading, 0) * Quaternion.Euler(pitch, 0, roll);
-            if (hasPreviousPose)
+            // A jump is a reset or a restored position, not motion: the deck then moves at the ship's own speed.
+            if (hasPreviousPose && (position - transform.position).sqrMagnitude < 1)
             {
                 linearVelocity = (position - transform.position) / Time.fixedDeltaTime;
                 Quaternion delta = rotation * Quaternion.Inverse(transform.rotation);
@@ -154,7 +155,7 @@ namespace TradeWinds
                 if (angle > 180) angle -= 360;
                 angularVelocity = Mathf.Abs(angle) < 0.0001f ? Vector3.zero : axis * angle * Mathf.Deg2Rad / Time.fixedDeltaTime;
             }
-            else { linearVelocity = angularVelocity = Vector3.zero; hasPreviousPose = true; }
+            else { linearVelocity = forward * (float)State.Speed; angularVelocity = Vector3.zero; hasPreviousPose = true; }
             transform.SetPositionAndRotation(position, rotation);
             wheel.localRotation = Quaternion.Euler(0, 0, (float)-State.Rudder * 85);
             sail.localScale = new Vector3(1, Mathf.Lerp(0.12f, 1, (float)State.Sail), 1);

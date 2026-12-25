@@ -87,6 +87,11 @@ FirstVoyage.exe --voyage-smoke systems C:/path/to/results
 FirstVoyage.exe --voyage-smoke mooring C:/path/to/results
 FirstVoyage.exe --voyage-smoke trade C:/path/to/results
 FirstVoyage.exe --voyage-smoke storm C:/path/to/results
+FirstVoyage.exe --voyage-smoke water C:/path/to/results
+FirstVoyage.exe --voyage-smoke cargo-host C:/path/to/results
+FirstVoyage.exe --voyage-smoke cargo-client C:/path/to/results
+FirstVoyage.exe --campaign-smoke buy C:/path/to/results
+FirstVoyage.exe --campaign-smoke verify C:/path/to/results
 ```
 
 Сначала запускается хост, через несколько секунд — клиент. Результаты и кадры записываются в указанную папку. Проверка не включается в обычном запуске.
