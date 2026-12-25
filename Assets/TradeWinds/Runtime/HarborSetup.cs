@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace TradeWinds
 {
-    // Berths at the two finished islands. Positions are local to the island roots, so moving
+    // Berths at the two finished islands and the salt works. Positions are local to the island roots, so moving
     // an island in the scene moves its berth too. Water seaward of each pier edge must stay clear.
     public static class HarborSetup
     {
@@ -39,6 +39,13 @@ namespace TradeWinds
                     Shipyard(root, trade, 1, new Vector3(-15, 1.35f, -17.8f), 180, material);
                 }
             }
+            var salt = SaltIsland.Install(ship.transform.parent, ship, material);
+            const float end = SaltIsland.PierEnd, ground = SaltIsland.Ground;
+            berths.Add(Berth(salt, TradeVoyage.Ports[2], new Vector3(0, ground, end), 2.2f, material));
+            Board(salt, trade, 2, new Vector3(2.2f, ground, end + 4.1f), 90, new Vector3(-2, ground + 0.5f, end + 3.5f),
+                new Bounds(new Vector3(0, 3, end + 9), new Vector3(5, 4, 18)), material);
+            Shipyard(salt, trade, 2, new Vector3(2.2f, ground, end + 8), 90, material);
+            SeaReefs.Install(ship.transform.parent, ship, material);
             ship.State.SetBerths(berths.ToArray());
             ship.gameObject.AddComponent<Gangway>().Initialize(ship, material);
             if (berths.Count == 0) Debug.LogWarning("No finished islands assigned to the ship: mooring is unavailable.");

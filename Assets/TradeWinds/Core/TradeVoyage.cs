@@ -9,16 +9,19 @@ namespace TradeWinds
         public readonly int Price;
         // Condition lost per m/s of impact above SafeImpact, and per second of travel.
         public readonly double Fragility, Spoilage;
-        public TradeGood(string name, string trait, float weight, int price, double fragility, double spoilage)
-        { Name = name; Trait = trait; Weight = weight; Price = price; Fragility = fragility; Spoilage = spoilage; }
+        public readonly double Solubility; // Condition lost per second in a completely flooded hold.
+        public readonly bool Volatile; // Blows up on a hard impact.
+        public TradeGood(string name, string trait, float weight, int price, double fragility, double spoilage, double solubility = 0, bool explosive = false)
+        { Name = name; Trait = trait; Weight = weight; Price = price; Fragility = fragility; Spoilage = spoilage; Solubility = solubility; Volatile = explosive; }
     }
 
     public sealed class TradeContract
     {
-        public readonly int Origin, Destination, Count, Seconds;
+        public readonly int Origin, Destination, Count, Seconds, Price;
         public readonly TradeGood Good;
-        public TradeContract(int origin, int destination, TradeGood good, int count, int seconds)
-        { Origin = origin; Destination = destination; Good = good; Count = count; Seconds = seconds; }
+        // price: per crate when the passage pays more than the usual price of the goods.
+        public TradeContract(int origin, int destination, TradeGood good, int count, int seconds, int price = 0)
+        { Origin = origin; Destination = destination; Good = good; Count = count; Seconds = seconds; Price = price > 0 ? price : good.Price; }
     }
 
     public sealed class ShipUpgrade
@@ -60,24 +63,32 @@ namespace TradeWinds
     // collisions are reported by TradeManager, everything about money is decided here.
     public sealed class TradeVoyage
     {
-        public const int MaxCrates = 6, ContractsPerPort = 3, StartingMoney = 100;
-        public const double SafeImpact = 5, LateShare = 0.5, MissingShare = 0.5;
-        public static readonly string[] Ports = { "Маяк", "Торговая гавань" };
+        public const int MaxCrates = 6, ContractsPerPort = 4, StartingMoney = 100;
+        public const double SafeImpact = 5, BlastImpact = 6, LateShare = 0.5, MissingShare = 0.5;
+        public static readonly string[] Ports = { "Маяк", "Торговая гавань", "Солеварня" };
         private static readonly TradeGood Fish = new TradeGood("Рыба", "портится в пути", 8, 40, 0.02, 0.001);
         private static readonly TradeGood Fruit = new TradeGood("Фрукты", "портятся, мнутся", 8, 45, 0.05, 0.0007);
         private static readonly TradeGood Glass = new TradeGood("Стекло", "бьётся при бросках", 10, 80, 0.15, 0);
         private static readonly TradeGood Iron = new TradeGood("Железо", "тяжёлое, но прочное", 25, 50, 0, 0);
+        private static readonly TradeGood Salt = new TradeGood("Соль", "тает от воды в трюме", 15, 45, 0, 0, 0.012);
+        private static readonly TradeGood Powder = new TradeGood("Порох", "взрывается от сильного удара", 8, 110, 0.05, 0, 0.004, true);
         // Grouped by origin port, ContractsPerPort each, in the order shown on the board.
         public static readonly TradeContract[] Contracts = {
-            new TradeContract(0, 1, Fish, 4, 340),
-            new TradeContract(0, 1, Glass, 3, 380),
-            new TradeContract(0, 1, Iron, 5, 480),
-            new TradeContract(1, 0, Fruit, 4, 390),
-            new TradeContract(1, 0, Glass, 4, 450),
-            new TradeContract(1, 0, Iron, 6, 540)
+            new TradeContract(0, 1, Fish, 4, 460),
+            new TradeContract(0, 1, Glass, 3, 500),
+            new TradeContract(0, 1, Iron, 5, 600),
+            new TradeContract(0, 2, Fish, 5, 620, 70),
+            new TradeContract(1, 0, Fruit, 4, 520),
+            new TradeContract(1, 0, Glass, 4, 560),
+            new TradeContract(1, 0, Iron, 6, 660),
+            new TradeContract(1, 2, Fruit, 4, 460, 60),
+            new TradeContract(2, 0, Salt, 5, 680, 70),
+            new TradeContract(2, 0, Powder, 3, 680, 150),
+            new TradeContract(2, 1, Salt, 5, 460),
+            new TradeContract(2, 1, Powder, 3, 460)
         };
 
-        public const int SaveVersion = 1, Sails = 0, Hull = 1, Pump = 2, IceBox = 3;
+        public const int SaveVersion = 2, Sails = 0, Hull = 1, Pump = 2, IceBox = 3;
         public static readonly ShipUpgrade[] Upgrades = {
             new ShipUpgrade("Паруса", "скорость +10%", 150, 300, 500),
             new ShipUpgrade("Обшивка", "течи на 35% реже", 120, 240, 400),
@@ -132,7 +143,7 @@ namespace TradeWinds
 
         public double Demand(int index) { return demand[index] * (index == Shortage ? ShortageFactor : 1); }
         // Price per crate today; fixed for the crew when they take the contract.
-        public int PriceOf(int index) { return Math.Max(1, (int)Math.Round(Contracts[index].Good.Price * Demand(index))); }
+        public int PriceOf(int index) { return Math.Max(1, (int)Math.Round(Contracts[index].Price * Demand(index))); }
         public int CratePrice { get { return price; } }
 
         private void MoveMarket(int sold, int delivered)
@@ -150,8 +161,21 @@ namespace TradeWinds
                 levels = (int[])levels.Clone(), demand = (double[])demand.Clone() };
         }
 
+        // The first version knew two ports with three contracts each.
+        private static CampaignSave FromTwoPorts(CampaignSave save)
+        {
+            if (save.demand == null || save.demand.Length != 6 || save.shortage < -1 || save.shortage > 5) throw new ArgumentException("Invalid old campaign");
+            var demand = new double[Contracts.Length];
+            for (int i = 0; i < demand.Length; i++) demand[i] = 1;
+            for (int i = 0; i < 6; i++) demand[i < 3 ? i : i + 1] = save.demand[i];
+            save.demand = demand; save.version = SaveVersion;
+            if (save.shortage >= 3) save.shortage++;
+            return save;
+        }
+
         public void RestoreCampaign(CampaignSave save)
         {
+            if (save.version == 1) save = FromTwoPorts(save);
             if (save.version != SaveVersion || save.money < 0) throw new ArgumentException("Unsupported campaign save");
             Check(save.levels, save.demand, save.shortage);
             Reset();
@@ -185,10 +209,23 @@ namespace TradeWinds
 
         public double TimeLeft(double clock) { return Active == null ? 0 : Active.Seconds - (clock - TakenAt); }
 
-        public void Hit(int crate, double speed)
+        // True when the blow sets off a volatile crate.
+        public bool Hit(int crate, double speed)
         {
-            if (Active == null || crate < 0 || crate >= Active.Count || double.IsNaN(speed) || speed <= SafeImpact) return;
-            impactLoss[crate] = Math.Min(1, impactLoss[crate] + (speed - SafeImpact) * Active.Good.Fragility);
+            if (Active == null || crate < 0 || crate >= Active.Count || double.IsNaN(speed) || speed <= SafeImpact) return false;
+            bool blast = Active.Good.Volatile && speed >= BlastImpact && impactLoss[crate] < 1;
+            impactLoss[crate] = blast ? 1 : Math.Min(1, impactLoss[crate] + (speed - SafeImpact) * Active.Good.Fragility);
+            return blast;
+        }
+
+        // A volatile crate that has gone off; clients read it from the snapshot.
+        public bool Burnt(int crate) { return Active != null && crate >= 0 && crate < Active.Count && Active.Good.Volatile && impactLoss[crate] >= 1; }
+
+        // Water in the hold, 0 to 1, spoils soluble goods. Never sets anything off.
+        public void Soak(int crate, double water, double dt)
+        {
+            if (Active == null || crate < 0 || crate >= Active.Count || !(water > 0) || Active.Good.Solubility <= 0 || impactLoss[crate] >= 1) return;
+            impactLoss[crate] = Math.Min(Active.Good.Volatile ? 0.99 : 1, impactLoss[crate] + water * Active.Good.Solubility * dt);
         }
 
         public double Condition(int crate, double clock)

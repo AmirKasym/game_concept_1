@@ -71,7 +71,7 @@ namespace TradeWinds
             if (moored)
             {
                 if (aboard < terms.Count) return "Перенесите ящики с причала на корабль: " + aboard + " из " + terms.Count + ".";
-                if (lashed < terms.Count) return "Впереди шторм. Привяжите ящики [Q] в зелёной зоне на носу: " + lashed + " из " + terms.Count + ".";
+                if (lashed < terms.Count) return "В море бывает всякое. Привяжите ящики [Q] в зелёной зоне на носу: " + lashed + " из " + terms.Count + ".";
                 return "Груз закреплён. Отдайте швартовы: [B] у штурвала.";
             }
             return Sail(ship, player, terms.Destination, "сдавать груз");

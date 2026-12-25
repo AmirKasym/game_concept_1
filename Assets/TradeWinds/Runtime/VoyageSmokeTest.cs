@@ -50,6 +50,8 @@ namespace TradeWinds
             player.KeepRunningUnfocused = true; player.SetPaused(false);
             if (role == "campaign-buy") { yield return RunCampaignBuy(); yield break; }
             if (role == "campaign-verify") { yield return RunCampaignVerify(); yield break; }
+            if (role == "gallery") { yield return RunGallery(); yield break; }
+            if (role == "sea") { yield return RunSea(); yield break; }
             if (role == "voyage") { yield return RunVoyage(); yield break; }
             if (role == "crew-host") { yield return RunCrewHost(); yield break; }
             if (role == "crew-client") { yield return RunCrewClient(); yield break; }
@@ -274,7 +276,7 @@ namespace TradeWinds
             Check(storm.State.Pumping(storm.Clock), "Holding E works the pump");
             double expected = Math.Max(0, waterBefore + inflow - 0.75 * StormVoyage.PumpRate * pumpSeconds);
             Check(storm.State.Floods == floodsBefore && storm.State.Water <= expected, "Pump offsets the inflow, water: " + waterBefore + " -> " + storm.State.Water + ", limit " + expected);
-            var leak = Array.Find(stations, value => value.Leak != ShipStation.Pump);
+            var leak = Array.Find(stations, value => value.Leak >= 0);
             Vector3 place = leak.transform.localPosition; actor.Respawn(new Vector3(place.x * 0.5f, 2.2f, place.z)); yield return Keys(0.3f);
             player.LookAtPoint(leak.transform.position); yield return Keys(0.2f);
             double before = storm.State.Leak(leak.Leak); yield return Keys(1.5f, Key.E);
@@ -289,9 +291,9 @@ namespace TradeWinds
             var allBoards = FindObjectsByType<ContractBoard>(FindObjectsSortMode.None);
             var boards = Array.FindAll(allBoards, value => !value.Shipyard);
             yield return Keys(1);
-            for (int port = 0; port < 2; port++)
+            for (int port = 0; port < TradeVoyage.Ports.Length; port++)
             {
-                var from = Array.Find(boards, value => value.Port == port); var to = Array.Find(boards, value => value.Port != port);
+                var from = Array.Find(boards, value => value.Port == port); var to = Array.Find(boards, value => value.Port == TradeVoyage.Offer(port, 1).Destination);
                 string label = TradeVoyage.Ports[port] + ": "; int money = trade.State.Money;
                 yield return StandAt(actor, from); yield return Keys(0.15f, Key.Digit2); yield return Keys(1.5f);
                 Check(trade.State.Active != null && trade.State.Active.Origin == port, label + "contract taken at the board");
@@ -373,7 +375,8 @@ namespace TradeWinds
             var cargo = Array.Find(FindObjectsByType<PickableItem>(FindObjectsSortMode.None), item => item.Id == 0);
             var gangway = ship.GetComponent<Gangway>();
             yield return Keys(1);
-            for (int index = 0; index < 2; index++)
+            Check(ship.State.BerthCount == TradeVoyage.Ports.Length, "Every port has a berth");
+            for (int index = 0; index < ship.State.BerthCount; index++)
                 foreach (double heading in new[] { 70.0, 250 })
                 {
                     var berth = ship.State.BerthAt(index); string label = berth.name + " " + heading + ": ";

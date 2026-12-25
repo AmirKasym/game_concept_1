@@ -15,6 +15,7 @@ namespace TradeWinds
         public bool Paused { get; set; }
         public ShipActor Helmsman { get; private set; }
         public Collider Obstacle { get; private set; } // The last shore the hull ran into.
+        public event System.Action<Collider, double> Ran; // Obstacle and speed, on the simulating side only.
         private Vector3 linearVelocity, angularVelocity;
         private bool hasPreviousPose;
         [SerializeField] private Transform wheel;
@@ -47,7 +48,11 @@ namespace TradeWinds
             if (State.Mooring != MooringPhase.None) { UpdatePresentation(); Physics.SyncTransforms(); return; }
             // A ship at rest already lies in a clear pose; checking it again could only invent an obstacle.
             bool moved = State.X != x || State.Z != z || State.Heading != previousHeading;
-            if (moved && TouchesDetailedShore()) State.StopAtObstacle(x, z, previousHeading);
+            if (moved && TouchesDetailedShore())
+            {
+                double speed = State.Speed; State.StopAtObstacle(x, z, previousHeading);
+                Ran?.Invoke(Obstacle, speed);
+            }
             foreach (Vector3 island in islands)
             {
                 var delta = new Vector2((float)State.X - island.x, (float)State.Z - island.z);

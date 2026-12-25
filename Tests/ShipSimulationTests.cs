@@ -331,9 +331,9 @@ internal static class ShipSimulationTests
         });
         Run("Agreed price does not change during the voyage", delegate {
             var trade = new TradeVoyage(3); trade.Take(0, 1, 0); trade.Deliver(1, All(), 0);
-            int slot = trade.Shortage % 3, port = trade.Shortage / 3; int price = trade.PriceOf(trade.Shortage);
-            Expect(price > TradeVoyage.Offer(port, slot).Good.Price, "Shortage pays no extra");
-            trade.Take(port, slot, 0); trade.Deliver(1 - port, All(), 0);
+            int slot = trade.Shortage % TradeVoyage.ContractsPerPort, port = trade.Shortage / TradeVoyage.ContractsPerPort; int price = trade.PriceOf(trade.Shortage);
+            Expect(price > TradeVoyage.Offer(port, slot).Price, "Shortage pays no extra");
+            trade.Take(port, slot, 0); trade.Deliver(TradeVoyage.Offer(port, slot).Destination, All(), 0);
             Expect(trade.Result.gross == price * TradeVoyage.Offer(port, slot).Count, "Paid a different price");
         });
         Run("Upgrades cost money, have limits and work", delegate {
@@ -361,6 +361,58 @@ internal static class ShipSimulationTests
             var bad = new CampaignSave[4]; for (int i = 0; i < 4; i++) bad[i] = trade.CaptureCampaign();
             bad[0].version = 99; bad[1].levels = null; bad[2].levels[0] = 50; bad[3].demand[2] = double.NaN;
             foreach (var save in bad) { bool rejected = false; try { loaded.RestoreCampaign(save); } catch (ArgumentException) { rejected = true; } Expect(rejected && loaded.Money == trade.Money, "Damaged save accepted"); }
+        });
+        Run("Two-port save keeps its money, upgrades and market", delegate {
+            var trade = new TradeVoyage();
+            trade.RestoreCampaign(new CampaignSave { version = 1, money = 147, shortage = 4, levels = new[] { 0, 1, 2, 0 }, demand = new[] { 0.72, 1, 1, 0.8, 1, 0.9 } });
+            Expect(trade.Money == 147 && trade.Level(1) == 1 && trade.Level(2) == 2 && trade.Shortage == 5, "Progress lost");
+            Expect(trade.Demand(0) == 0.72 && trade.Demand(3) == 1 && trade.Demand(4) == 0.8 && trade.Demand(6) == 0.9 && trade.Demand(11) == 1, "Market shuffled");
+            Expect(TradeVoyage.Contracts[4].Good.Name == "Фрукты" && TradeVoyage.Contracts[6].Good.Name == "Железо", "Old contracts moved");
+            Expect(trade.CaptureCampaign().version == TradeVoyage.SaveVersion, "Old version written back");
+            bool rejected = false;
+            try { trade.RestoreCampaign(new CampaignSave { version = 1, money = 5, levels = new int[4], demand = new double[3] }); } catch (ArgumentException) { rejected = true; }
+            Expect(rejected && trade.Money == 147, "Damaged old save accepted");
+        });
+        Run("Every port buys and sells", delegate {
+            for (int port = 0; port < TradeVoyage.Ports.Length; port++)
+                Expect(Array.Exists(TradeVoyage.Contracts, value => value.Origin == port) && Array.Exists(TradeVoyage.Contracts, value => value.Destination == port), "Dead end " + port);
+        });
+        Run("Powder explodes once, salt dissolves", delegate {
+            var trade = new TradeVoyage(); trade.Take(2, 1, 0);
+            Expect(!trade.Hit(0, 5.5) && !trade.Burnt(0) && trade.Condition(0, 0) > 0.9, "Gentle blow set it off");
+            Expect(trade.Hit(0, 6.5) && trade.Burnt(0) && !trade.Hit(0, 9) && trade.Condition(0, 0) == 0 && !trade.Burnt(1), "Blast rules");
+            for (int i = 0; i < 100000; i++) trade.Soak(1, 1, 0.02); Expect(!trade.Burnt(1), "Water set powder off");
+            trade.Abandon(0); trade.Take(2, 0, 0);
+            trade.Soak(0, 0, 60); Expect(trade.Condition(0, 0) == 1, "Dry salt spoiled");
+            trade.Soak(0, 0.5, 60); Expect(Math.Abs(trade.Condition(0, 0) - 0.64) < 1e-9 && !trade.Hit(1, 50), "Salt " + trade.Condition(0, 0));
+        });
+        Run("Later voyages bring storm, fog or a jammed rudder", delegate {
+            int storms = 0, fogs = 0, jams = 0;
+            for (int seed = 0; seed < 300; seed++) {
+                var sea = new StormVoyage(seed); sea.Step(0.02, 0.02, 0, true, 1); Expect(sea.StartsAt > 0 && sea.FogStartsAt < 0, "First voyage without a storm");
+                bool jammed = false, storm = false, fog = false; double previous = 0;
+                for (int i = 0; i < 8000; i++) {
+                    double clock = 500 + i * 0.02; sea.Step(0.02, clock, 0.4, true, 2);
+                    for (int leak = 0; leak < 4; leak++) sea.Repair(leak, 9);
+                    storm |= sea.Level(clock) > 0; fog |= sea.Fog(clock) == 1; jammed |= sea.Rudder > 0;
+                    Expect(Math.Abs(sea.Fog(clock) - previous) < 0.01 && (sea.Fog(clock) == 0 || sea.Level(clock) == 0), "Fog jumps or meets a storm"); previous = sea.Fog(clock);
+                    if (jammed && sea.Rudder > 0) sea.RepairRudder(0.02);
+                }
+                Expect(storm || fog || jammed, "Empty voyage " + seed); Expect(sea.Rudder == 0 && sea.SteeringFactor == 1, "Rudder stays broken");
+                if (storm) storms++; if (fog) fogs++; if (jammed) jams++;
+            }
+            Expect(storms > 120 && storms < 180 && fogs > 65 && fogs < 115 && jams > 140 && jams < 220, "Shares " + storms + " " + fogs + " " + jams);
+        });
+        Run("Reefs and powder open leaks", delegate {
+            var sea = new StormVoyage(5); Expect(!sea.Strike(1, 10) && sea.OpenLeaks == 0, "Crawling holed the hull");
+            Expect(sea.Strike(6, 10) && !sea.Strike(6, 12) && sea.OpenLeaks == 1 && sea.Strike(6, 16) && sea.OpenLeaks == 2, "Strike rules");
+            sea.Blast(20); Expect(sea.OpenLeaks == 4, "Blast"); sea.Blast(21); Expect(sea.OpenLeaks == 4, "More leaks than planks");
+            var client = new StormVoyage(1); client.Restore(sea.Capture()); Expect(client.StruckAt == 16 && client.BlastAt == 21 && client.OpenLeaks == 4, "Snapshot");
+        });
+        Run("Jammed rudder turns the ship slowly", delegate {
+            var good = Depart(); var bad = Depart(); bad.SteeringFactor = StormVoyage.JammedSteering; Tick(good, 500, 0, 1); Tick(bad, 500, 0, 1);
+            double from = good.Heading; Tick(good, 200, 1, 0); Tick(bad, 200, 1, 0);
+            Expect(bad.Heading - from > 2 && bad.Heading - from < (good.Heading - from) * 0.4, "Turned " + (bad.Heading - from) + " against " + (good.Heading - from));
         });
         Run("New campaign brings the first storm again", delegate {
             foreach (bool forget in new[] { false, true }) {

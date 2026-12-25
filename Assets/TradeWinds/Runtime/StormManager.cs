@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace TradeWinds
 {
-    // Runs the storm on the simulating side and shows it on every peer.
+    // Runs the weather and breakdowns on the simulating side and shows it on every peer.
     [DefaultExecutionOrder(-110)] // Speed limits apply to the same ship step.
     public sealed class StormManager : MonoBehaviour
     {
@@ -19,7 +19,7 @@ namespace TradeWinds
         private Camera view;
         private PickableItem[] items, originals;
         private readonly GameObject[] leaks = new GameObject[StormVoyage.LeakCount];
-        private Transform pumpHandle;
+        private Transform pumpHandle, steeringGear;
         private ParticleSystem rain;
         private AudioSource wind;
         private AudioClip windClip;
@@ -34,8 +34,9 @@ namespace TradeWinds
             fogColor = RenderSettings.fogColor; fogStart = RenderSettings.fogStartDistance; fogEnd = RenderSettings.fogEndDistance;
             ambientSky = RenderSettings.ambientSkyColor; ambientEquator = RenderSettings.ambientEquatorColor; ambientGround = RenderSettings.ambientGroundColor;
             if (RenderSettings.sun != null) sunIntensity = RenderSettings.sun.intensity;
-            BuildPump(material);
-            var particles = Resources.Load<Material>("Splash");
+            BuildPump(material); BuildSteeringGear(material);
+            ship.Ran += Ran; trade.Exploded += Exploded;
+            var particles = SceneLook.Spray;
             for (int i = 0; i < leaks.Length; i++) leaks[i] = BuildLeak(i, material, particles);
             BuildRain(particles); BuildWind();
         }
@@ -45,6 +46,7 @@ namespace TradeWinds
         public void Work(ShipStation station, float dt)
         {
             if (station.Leak == ShipStation.Pump) State.Pump(dt, Clock);
+            else if (station.Leak == ShipStation.Rudder) State.RepairRudder(dt);
             else State.Repair(station.Leak, dt);
         }
 
@@ -64,6 +66,9 @@ namespace TradeWinds
                 State.HullFactor = trade.State.HullFactor; State.PumpFactor = trade.State.PumpFactor;
                 int contract = trade.State.Active == null ? -1 : trade.State.Serial;
                 if (State.Step(Time.fixedDeltaTime, Clock, ship.State.Sail, ship.State.Mooring == MooringPhase.None, contract)) WashCrateOverboard();
+                for (int i = 0; i < TradeVoyage.MaxCrates; i++)
+                    if (trade.Crate(i) != null && ship.OnDeck(trade.Crate(i).transform.position)) trade.State.Soak(i, State.Water, Time.fixedDeltaTime);
+                ship.State.SteeringFactor = State.SteeringFactor;
                 ship.State.SpeedFactor = State.SpeedFactor(Clock) * trade.State.SailFactor;
             }
             ship.StormSea = Mathf.Max(ship.SeaStrength, Mathf.Lerp(ship.SeaStrength, StormSea, Level));
@@ -80,26 +85,31 @@ namespace TradeWinds
             }
         }
 
+        private void Ran(Collider obstacle, double speed) { if (obstacle != null && obstacle.GetComponentInParent<SeaReefs>() != null) State.Strike(speed, Clock); }
+        private void Exploded(PickableItem item) { if (ship.OnDeck(item.transform.position)) State.Blast(Clock); }
         private void Slammed(PickableItem item, float speed) { State.Slam(item.Weight, speed, Clock); }
 
         private void Update()
         {
             if (ship == null || ship.State == null) return;
             float level = Level;
-            Shader.SetGlobalFloat("_StormLevel", level);
+            float fog = (float)State.Fog(Clock);
+            Shader.SetGlobalFloat("_StormLevel", level); Shader.SetGlobalFloat("_FogLevel", fog);
             RenderSettings.fogColor = Color.Lerp(fogColor, new Color(0.3f, 0.36f, 0.39f), level);
             float sight = DeckPlayer.SightOf(view);
-            RenderSettings.fogStartDistance = Mathf.Lerp(fogStart, 35, level) * sight;
-            RenderSettings.fogEndDistance = Mathf.Lerp(fogEnd, 190, level) * sight; // Harbours stay visible from mid-channel.
+            RenderSettings.fogStartDistance = Mathf.Lerp(Mathf.Lerp(fogStart, 35, level), 6, fog) * sight;
+            RenderSettings.fogEndDistance = Mathf.Lerp(Mathf.Lerp(fogEnd, 190, level), 80, fog) * sight; // Harbours stay visible from mid-channel.
             float dim = Mathf.Lerp(1, 0.55f, level);
             RenderSettings.ambientSkyColor = ambientSky * dim; RenderSettings.ambientEquatorColor = ambientEquator * dim; RenderSettings.ambientGroundColor = ambientGround * dim;
-            if (RenderSettings.sun != null) RenderSettings.sun.intensity = sunIntensity * Mathf.Lerp(1, 0.25f, level);
+            if (RenderSettings.sun != null) RenderSettings.sun.intensity = sunIntensity * Mathf.Lerp(1, 0.25f, level) * Mathf.Lerp(1, 0.45f, fog);
             for (int i = 0; i < leaks.Length; i++)
             {
                 bool open = State.Leak(i) > 0;
                 if (leaks[i].activeSelf != open) leaks[i].SetActive(open);
             }
             pumpHandle.localRotation = Quaternion.Euler(State.Pumping(Clock) ? Mathf.Sin(Time.time * 9) * 25 : -20, 0, 0);
+            // A jammed rudder shows: the gear leans over and jerks.
+            steeringGear.localRotation = State.Rudder > 0 ? Quaternion.Euler(0, 0, 24 + Mathf.Sin(Time.time * 13) * 4) : Quaternion.identity;
             wind.volume = level * 0.5f;
             var emission = rain.emission; emission.rateOverTime = level * 900;
         }
@@ -121,6 +131,17 @@ namespace TradeWinds
             pump.gameObject.AddComponent<ShipStation>().Configure(this, ShipStation.Pump);
         }
 
+        private void BuildSteeringGear(Material material)
+        {
+            var station = new GameObject("Steering gear").transform;
+            station.SetParent(ship.transform, false); station.localPosition = new Vector3(1.75f, 2.13f, -6.95f);
+            ShipPhysicsSetup.MakeBox("Gear box", station, new Vector3(0, 0.3f, 0), new Vector3(0.7f, 0.6f, 0.55f), material, new Color(0.33f, 0.21f, 0.12f), true);
+            steeringGear = new GameObject("Steering lever").transform; steeringGear.SetParent(station, false); steeringGear.localPosition = new Vector3(0, 0.6f, 0);
+            ShipPhysicsSetup.MakeBox("Steering post", steeringGear, new Vector3(0, 0.3f, 0), new Vector3(0.12f, 0.6f, 0.12f), material, new Color(0.76f, 0.52f, 0.22f), false);
+            ShipPhysicsSetup.MakeBox("Steering cross", steeringGear, new Vector3(0, 0.55f, 0), new Vector3(0.7f, 0.1f, 0.1f), material, new Color(0.75f, 0.2f, 0.12f), false);
+            station.gameObject.AddComponent<ShipStation>().Configure(this, ShipStation.Rudder);
+        }
+
         private GameObject BuildLeak(int index, Material material, Material water)
         {
             var leak = new GameObject("Leak " + index);
@@ -133,7 +154,7 @@ namespace TradeWinds
             var jet = NewParticles("Water jet", leak.transform, water, 90);
             jet.transform.localPosition = new Vector3(inward * 0.1f, 0, 0);
             jet.transform.localRotation = Quaternion.LookRotation(new Vector3(inward, 0.5f, 0));
-            var main = jet.main; main.startSpeed = new ParticleSystem.MinMaxCurve(2, 3.2f); main.startLifetime = 0.6f; main.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.12f); main.gravityModifier = 1;
+            var main = jet.main; main.startSpeed = new ParticleSystem.MinMaxCurve(2, 3.2f); main.startLifetime = 0.6f; main.startSize = new ParticleSystem.MinMaxCurve(0.09f, 0.22f); main.gravityModifier = 1;
             var shape = jet.shape; shape.shapeType = ParticleSystemShapeType.Cone; shape.angle = 14; shape.radius = 0.12f;
             var emission = jet.emission; emission.rateOverTime = 90;
             leak.AddComponent<ShipStation>().Configure(this, index);
@@ -145,7 +166,7 @@ namespace TradeWinds
         {
             rain = NewParticles("Rain", transform, water, 1100);
             var main = rain.main; main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startSpeed = 16; main.startLifetime = 1.1f; main.startSize = 0.025f;
+            main.startSpeed = 16; main.startLifetime = 1.1f; main.startSize = 0.028f; main.startColor = new Color(0.85f, 0.92f, 0.97f, 0.7f);
             var shape = rain.shape; shape.shapeType = ParticleSystemShapeType.Box; shape.scale = new Vector3(26, 26, 1);
             rain.transform.rotation = Quaternion.Euler(80, 30, 0); // The box emits along its forward axis: slanted rain.
             var emission = rain.emission; emission.rateOverTime = 0;
@@ -185,7 +206,9 @@ namespace TradeWinds
 
         private void OnDestroy()
         {
-            Shader.SetGlobalFloat("_StormLevel", 0);
+            Shader.SetGlobalFloat("_StormLevel", 0); Shader.SetGlobalFloat("_FogLevel", 0);
+            if (ship != null) ship.Ran -= Ran;
+            if (trade != null) trade.Exploded -= Exploded;
             if (originals != null) foreach (var item in originals) if (item != null) item.Slammed -= Slammed;
             Destroy(windClip);
         }

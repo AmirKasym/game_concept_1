@@ -45,12 +45,9 @@ namespace TradeWinds.Editor
                 var renderer = ScriptableObject.CreateInstance<UniversalRendererData>();
                 AssetDatabase.CreateAsset(renderer, SettingsPath + "/CoastalRenderer.asset");
                 pipeline = UniversalRenderPipelineAsset.Create(renderer);
-                pipeline.renderScale = 1;
-                pipeline.msaaSampleCount = 2;
-                pipeline.shadowDistance = 70;
-                pipeline.supportsHDR = false;
                 AssetDatabase.CreateAsset(pipeline, SettingsPath + "/CoastalPipeline.asset");
             }
+            ConfigureGraphics(pipeline);
             GraphicsSettings.defaultRenderPipeline = pipeline;
             QualitySettings.renderPipeline = pipeline;
             QualitySettings.vSyncCount = 0;
@@ -90,6 +87,42 @@ namespace TradeWinds.Editor
             BakeScene();
             AssetDatabase.SaveAssets();
             Debug.Log("First Voyage prepared. Open Assets/TradeWinds/Scenes/FirstVoyage.unity and press Play.");
+        }
+
+        // The look of the game lives here, so an existing project is brought up to date as well.
+        private static void ConfigureGraphics(UniversalRenderPipelineAsset pipeline)
+        {
+            pipeline.renderScale = 1; pipeline.msaaSampleCount = 4; pipeline.supportsHDR = true; pipeline.supportsCameraDepthTexture = true;
+            pipeline.shadowDistance = 90; pipeline.shadowCascadeCount = 4;
+            var settings = new SerializedObject(pipeline);
+            settings.FindProperty("m_MainLightShadowmapResolution").intValue = 4096;
+            settings.FindProperty("m_SoftShadowsSupported").boolValue = true;
+            settings.FindProperty("m_SoftShadowQuality").intValue = (int)SoftShadowQuality.High;
+            settings.FindProperty("m_Cascade4Split").vector3Value = new Vector3(0.09f, 0.24f, 0.5f);
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(pipeline);
+
+            var renderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(SettingsPath + "/CoastalRenderer.asset");
+            // Without this asset the renderer silently skips every screen effect, the underwater tint included.
+            if (renderer.postProcessData == null)
+                renderer.postProcessData = AssetDatabase.LoadAssetAtPath<PostProcessData>("Packages/com.unity.render-pipelines.universal/Runtime/Data/PostProcessData.asset");
+            if (renderer.rendererFeatures.Count == 0)
+            {
+                var feature = ScriptableObject.CreateInstance<ScreenSpaceAmbientOcclusion>(); feature.name = "Contact shading";
+                AssetDatabase.AddObjectToAsset(feature, renderer);
+                var occlusion = new SerializedObject(feature); var values = occlusion.FindProperty("m_Settings");
+                values.FindPropertyRelative("Intensity").floatValue = 1.6f; values.FindPropertyRelative("Radius").floatValue = 0.35f;
+                values.FindPropertyRelative("DirectLightingStrength").floatValue = 0.15f; values.FindPropertyRelative("Falloff").floatValue = 80;
+                values.FindPropertyRelative("Downsample").boolValue = true;
+                occlusion.ApplyModifiedPropertiesWithoutUndo();
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out string _, out long id);
+                var list = new SerializedObject(renderer);
+                var features = list.FindProperty("m_RendererFeatures"); features.arraySize = 1; features.GetArrayElementAtIndex(0).objectReferenceValue = feature;
+                var map = list.FindProperty("m_RendererFeatureMap"); map.arraySize = 1; map.GetArrayElementAtIndex(0).longValue = id;
+                list.ApplyModifiedPropertiesWithoutUndo();
+            }
+            EditorUtility.SetDirty(renderer);
+            AssetDatabase.SaveAssets();
         }
 
         private static void BakeScene()
@@ -140,11 +173,14 @@ namespace TradeWinds.Editor
         public static void BuildWindows()
         {
             Prepare();
-            Directory.CreateDirectory("Builds/Windows");
+            // -buildFolder lets checks build beside a game that is being played.
+            string[] arguments = Environment.GetCommandLineArgs(); int option = Array.IndexOf(arguments, "-buildFolder");
+            string folder = option >= 0 && option + 1 < arguments.Length ? arguments[option + 1] : "Builds/Windows";
+            Directory.CreateDirectory(folder);
             BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = "Builds/Windows/FirstVoyage.exe",
+                locationPathName = folder + "/FirstVoyage.exe",
                 target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.Development
             });

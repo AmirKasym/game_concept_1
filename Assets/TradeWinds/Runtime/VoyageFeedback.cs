@@ -15,7 +15,11 @@ namespace TradeWinds
         private bool playerWet;
         private Vector3 previousFeet;
         private float stride;
-        private AudioClip splash, wood, sand, impact;
+        private AudioClip splash, wood, sand, impact, blast;
+        private ParticleSystem fire;
+        private Material fireMaterial;
+        private TradeManager trade;
+        private readonly bool[] burnt = new bool[TradeVoyage.MaxCrates];
         private readonly AudioSource[] voices = new AudioSource[12];
         private readonly AudioLowPassFilter[] filters = new AudioLowPassFilter[12];
         private readonly ParticleSystem[] splashes = new ParticleSystem[6];
@@ -25,9 +29,9 @@ namespace TradeWinds
         private Material splashMaterial;
         public bool Underwater { get; private set; }
 
-        public void Initialize(Camera camera, DeckPlayer owner, PickableItem[] items)
+        public void Initialize(Camera camera, DeckPlayer owner, PickableItem[] items, TradeManager tradeManager)
         {
-            view = camera; player = owner; cargo = items; cargoWet = new bool[items.Length];
+            view = camera; player = owner; trade = tradeManager; cargo = items; cargoWet = new bool[items.Length];
             previousFeet = player.Aboard ? player.DeckPosition : player.WorldPosition;
             if (view.GetComponent<AudioListener>() == null) view.gameObject.AddComponent<AudioListener>();
             view.GetUniversalAdditionalCameraData().renderPostProcessing = true;
@@ -40,6 +44,7 @@ namespace TradeWinds
             wood = MakeClip("Wood footstep", 0.18f, 155, 0.28f, 20);
             sand = MakeClip("Sand footstep", 0.22f, 45, 0.85f, 17);
             impact = MakeClip("Wooden crate impact", 0.4f, 95, 0.42f, 12);
+            blast = MakeClip("Powder blast", 1.6f, 42, 0.75f, 3.2f);
             for (int i = 0; i < voices.Length; i++)
             {
                 voices[i] = new GameObject("Environment voice " + i).AddComponent<AudioSource>();
@@ -48,7 +53,7 @@ namespace TradeWinds
                 voices[i].rolloffMode = AudioRolloffMode.Linear;
                 filters[i] = voices[i].gameObject.AddComponent<AudioLowPassFilter>(); filters[i].cutoffFrequency = 22000;
             }
-            splashMaterial = new Material(Resources.Load<Material>("Splash"));
+            splashMaterial = new Material(SceneLook.Spray);
             for (int i = 0; i < splashes.Length; i++)
             {
                 var particles = new GameObject("Splash pool " + i).AddComponent<ParticleSystem>();
@@ -63,6 +68,16 @@ namespace TradeWinds
                 particles.GetComponent<ParticleSystemRenderer>().sharedMaterial = splashMaterial;
                 splashes[i] = particles;
             }
+            fireMaterial = new Material(splashMaterial);
+            if (fireMaterial.HasProperty("_BaseColor")) fireMaterial.SetColor("_BaseColor", new Color(3.2f, 1.35f, 0.35f, 0.95f));
+            fire = new GameObject("Powder fire").AddComponent<ParticleSystem>(); fire.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            fire.transform.SetParent(transform, false);
+            var burst = fire.main; burst.loop = false; burst.playOnAwake = false; burst.duration = 1; burst.maxParticles = 160;
+            burst.startLifetime = new ParticleSystem.MinMaxCurve(0.4f, 1.1f); burst.startSpeed = new ParticleSystem.MinMaxCurve(3, 11);
+            burst.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.5f); burst.gravityModifier = 0.35f; burst.simulationSpace = ParticleSystemSimulationSpace.World;
+            var stream = fire.emission; stream.enabled = false;
+            var ball = fire.shape; ball.shapeType = ParticleSystemShapeType.Sphere; ball.radius = 0.4f;
+            fire.GetComponent<ParticleSystemRenderer>().sharedMaterial = fireMaterial;
             foreach (var item in cargo) item.Impact += CargoImpact;
         }
 
@@ -97,6 +112,21 @@ namespace TradeWinds
                 cargoWet[i] = inWater;
             }
         }
+        // Every peer watches the replicated cargo state, so all of them see and hear the blast.
+        private void Update()
+        {
+            if (trade == null) return;
+            for (int i = 0; i < burnt.Length; i++)
+            {
+                bool now = trade.State.Burnt(i);
+                if (now && !burnt[i] && trade.Crate(i) != null)
+                {
+                    Vector3 place = trade.Crate(i).transform.position;
+                    fire.transform.position = place; fire.Emit(130); Play(blast, place, 1);
+                }
+                burnt[i] = now;
+            }
+        }
         private void Splash(Vector3 position)
         {
             position.y = 0; Play(splash, position, 0.65f);
@@ -129,7 +159,7 @@ namespace TradeWinds
         {
             if (cargo != null) foreach (var item in cargo) if (item != null) item.Impact -= CargoImpact;
             if (profile != null) { foreach (var component in profile.components) Destroy(component); Destroy(profile); }
-            Destroy(splash); Destroy(wood); Destroy(sand); Destroy(impact); Destroy(splashMaterial);
+            Destroy(splash); Destroy(wood); Destroy(sand); Destroy(impact); Destroy(blast); Destroy(splashMaterial); Destroy(fireMaterial);
         }
     }
 }

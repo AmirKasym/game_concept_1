@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace TradeWinds
@@ -9,9 +10,10 @@ namespace TradeWinds
     {
         public const int FirstCrateId = 3; // Ids below belong to the ship's own crates.
         public const int AbandonChoice = 4;
-        private static readonly Color[] GoodColors = {
-            new Color(0.35f, 0.5f, 0.62f), new Color(0.62f, 0.8f, 0.78f), new Color(0.24f, 0.25f, 0.28f),
-            new Color(0.82f, 0.48f, 0.2f), new Color(0.62f, 0.8f, 0.78f), new Color(0.24f, 0.25f, 0.28f) };
+        private static readonly Dictionary<string, Color> GoodColors = new Dictionary<string, Color> {
+            { "Рыба", new Color(0.35f, 0.5f, 0.62f) }, { "Стекло", new Color(0.62f, 0.8f, 0.78f) }, { "Железо", new Color(0.24f, 0.25f, 0.28f) },
+            { "Фрукты", new Color(0.82f, 0.48f, 0.2f) }, { "Соль", new Color(0.93f, 0.93f, 0.9f) }, { "Порох", new Color(0.62f, 0.13f, 0.08f) } };
+        public event Action<PickableItem> Exploded; // On the simulating side only.
         public TradeVoyage State { get; private set; } = new TradeVoyage(Environment.TickCount);
         public double Clock { get { return ship.State.Clock; } }
         private CampaignSave campaign; // This player's own progress; a joined host's never replaces it.
@@ -43,7 +45,7 @@ namespace TradeWinds
         public void Choose(ContractBoard board, int choice)
         {
             if (board.Shipyard) { if (State.Buy(choice - 1)) Save(); return; }
-            if (choice == AbandonChoice) { if (State.Abandon(Clock)) { StoreCrates(); Save(); } return; }
+            if (choice == AbandonChoice && State.Active != null) { if (State.Abandon(Clock)) { StoreCrates(); Save(); } return; }
             if (!State.Take(board.Port, choice - 1, Clock)) return;
             Label();
             for (int i = 0; i < State.Active.Count; i++) Crate(i).Unstore(board.CratePosition(i), board.CrateRotation);
@@ -73,7 +75,7 @@ namespace TradeWinds
             for (int i = 0; i < TradeVoyage.MaxCrates; i++) if (Crate(i) != null) Crate(i).Store();
         }
 
-        private void Struck(PickableItem item, float speed) { State.Hit(IndexOf(item), speed); }
+        private void Struck(PickableItem item, float speed) { if (State.Hit(IndexOf(item), speed)) Exploded?.Invoke(item); }
 
         // Runs on every peer: names, weights and colours follow the replicated contract.
         private void FixedUpdate() { if (ship != null) Label(); }
@@ -81,9 +83,11 @@ namespace TradeWinds
         private void Label()
         {
             if (State.Active == null) return;
-            Color color = GoodColors[Array.IndexOf(TradeVoyage.Contracts, State.Active)];
+            Color color = GoodColors[State.Active.Good.Name];
             for (int i = 0; i < State.Active.Count; i++)
-                if (Crate(i) != null) Crate(i).SetGoods(State.Active.Good.Name, State.Active.Good.Weight, color);
+                if (Crate(i) == null) continue;
+                else if (State.Burnt(i)) Crate(i).SetGoods("Сгоревший порох", State.Active.Good.Weight, new Color(0.07f, 0.06f, 0.06f));
+                else Crate(i).SetGoods(State.Active.Good.Name, State.Active.Good.Weight, color);
         }
 
         private void OnDestroy()
