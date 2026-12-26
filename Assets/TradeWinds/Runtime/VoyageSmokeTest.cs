@@ -51,6 +51,7 @@ namespace TradeWinds
             if (role == "campaign-buy") { yield return RunCampaignBuy(); yield break; }
             if (role == "campaign-verify") { yield return RunCampaignVerify(); yield break; }
             if (role == "gallery") { yield return RunGallery(); yield break; }
+            if (role == "islands") { yield return RunIslands(); yield break; }
             if (role == "sea") { yield return RunSea(); yield break; }
             if (role == "voyage") { yield return RunVoyage(); yield break; }
             if (role == "crew-host") { yield return RunCrewHost(); yield break; }

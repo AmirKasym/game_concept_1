@@ -8,7 +8,7 @@
 2. Выбрать **Trade Winds → Play First Voyage**. Команда готовит сцену и запускает именно её.
 3. Щёлкнуть по окну **Game**. Если открыта пауза, нажать **Вернуться на палубу** или Esc.
 
-Сцена `Assets/TradeWinds/Scenes/FirstVoyage.unity` сохраняет геометрию корабля, океана и островов: мир виден и до Play. Материалы и меши находятся в `Assets/TradeWinds/Generated`. Матросы создаются при запуске; Tab показывает своего персонажа снаружи.
+Сцена `Assets/TradeWinds/Scenes/FirstVoyage.unity` сохраняет геометрию корабля, океана и островов: мир виден и до Play. Торговый город и правки острова-маяка достраиваются при запуске (`HarborTown.cs`, `LighthouseRepair.cs`), поэтому в редакторе до Play видна старая гавань. Материалы и меши находятся в `Assets/TradeWinds/Generated`. Матросы создаются при запуске; Tab показывает своего персонажа снаружи.
 
 Windows-сборка: **Trade Winds → Build Windows prototype**, результат — `Builds/Windows/FirstVoyage.exe`. Для запуска нужны также соседние файлы и папка `FirstVoyage_Data`.
 
@@ -99,13 +99,14 @@ FirstVoyage.exe --voyage-smoke cargo-client C:/path/to/results
 FirstVoyage.exe --voyage-smoke voyage C:/path/to/results
 FirstVoyage.exe --voyage-smoke sea C:/path/to/results
 FirstVoyage.exe --voyage-smoke gallery C:/path/to/results
+FirstVoyage.exe --voyage-smoke islands C:/path/to/results
 FirstVoyage.exe --voyage-smoke crew-host C:/path/to/results
 FirstVoyage.exe --voyage-smoke crew-client C:/path/to/results
 FirstVoyage.exe --campaign-smoke buy C:/path/to/results
 FirstVoyage.exe --campaign-smoke verify C:/path/to/results
 ```
 
-Сначала запускается хост, через несколько секунд — клиент. Результаты и кадры записываются в указанную папку. `voyage` проходит под парусом шесть рейсов между тремя портами, `sea` проверяет рифы, руль, туман, порох и соль, `gallery` снимает картинку и измеряет время кадра, в паре `crew-host` / `crew-client` торгует, качает и чинит клиент. Проверка не включается в обычном запуске.
+Сначала запускается хост, через несколько секунд — клиент. Результаты и кадры записываются в указанную папку. `voyage` проходит под парусом шесть рейсов между тремя портами, `sea` проверяет рифы, руль, туман, порох и соль, `islands` проверяет, что всё видимое на трёх островах твёрдое и по улицам можно пройти, `gallery` снимает картинку и измеряет время кадра, в паре `crew-host` / `crew-client` торгует, качает и чинит клиент. Проверка не включается в обычном запуске.
 
 ## Границы прототипа
 

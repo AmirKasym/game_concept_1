@@ -19,6 +19,7 @@ namespace TradeWinds
                 if (root == null) continue;
                 if (root.name == "Lighthouse island")
                 {
+                    LighthouseRepair.Install(root);
                     // The central pier ends at z = -36; the DockLanding marker stands two metres inshore.
                     berths.Add(Berth(root, TradeVoyage.Ports[0], new Vector3(1, 1.25f, -36), 2.2f, material));
                     Board(root, trade, 0, new Vector3(3.2f, 1.25f, -31.9f), 90, new Vector3(-1, 1.75f, -32.5f),
@@ -27,12 +28,7 @@ namespace TradeWinds
                 }
                 else if (root.name == "Market harbor")
                 {
-                    // Decorative ships block the heads of the original docks. This spur reaches
-                    // open water south of them, between two of the first dock's posts.
-                    ShipPhysicsSetup.MakeBox("Mooring spur", root, new Vector3(-19, 1.2f, -23), new Vector3(3.2f, 0.3f, 10), material, Timber, true);
-                    foreach (float z in new[] { -21.0f, -24.5f, -27.7f })
-                        foreach (int side in new[] { -1, 1 })
-                            ShipPhysicsSetup.MakeBox("Spur post", root, new Vector3(-19 + side * 1.4f, -0.45f, z), new Vector3(0.25f, 3, 0.25f), material, Post, false);
+                    HarborTown.Install(root);
                     berths.Add(Berth(root, TradeVoyage.Ports[1], new Vector3(-19, 1.35f, -28), 1.45f, material));
                     Board(root, trade, 1, new Vector3(-22.9f, 1.35f, -14.2f), 0, new Vector3(-27.8f, 1.85f, -17),
                         new Bounds(new Vector3(-19.5f, 3, -21), new Vector3(19, 4, 14)), material);
@@ -69,9 +65,9 @@ namespace TradeWinds
             var board = new GameObject(title).transform;
             board.SetParent(root, false); board.localPosition = foot; board.localRotation = Quaternion.Euler(0, yaw, 0);
             ShipPhysicsSetup.MakeBox("Board panel", board, new Vector3(0, 1.55f, 0), new Vector3(2, 1.2f, 0.12f), material, Timber, true);
-            ShipPhysicsSetup.MakeBox("Board roof", board, new Vector3(0, 2.25f, -0.08f), new Vector3(2.3f, 0.1f, 0.45f), material, roof, false);
+            ShipPhysicsSetup.MakeBox("Board roof", board, new Vector3(0, 2.25f, -0.08f), new Vector3(2.3f, 0.1f, 0.45f), material, roof, true);
             foreach (int side in new[] { -1, 1 })
-                ShipPhysicsSetup.MakeBox("Board post", board, new Vector3(side * 0.95f, 1.1f, 0.02f), new Vector3(0.12f, 2.2f, 0.12f), material, Post, false);
+                ShipPhysicsSetup.MakeBox("Board post", board, new Vector3(side * 0.95f, 1.1f, 0.02f), new Vector3(0.12f, 2.2f, 0.12f), material, Post, true);
             for (int i = 0; i < sheets; i++)
                 ShipPhysicsSetup.MakeBox("Contract sheet", board, new Vector3((i - (sheets - 1) / 2f) * 1.8f / sheets, 1.55f, -0.07f), new Vector3(1.35f / sheets, 0.75f, 0.02f), material, new Color(0.93f, 0.89f, 0.76f), false);
             return board.gameObject.AddComponent<ContractBoard>();
@@ -82,7 +78,7 @@ namespace TradeWinds
             foreach (int side in new[] { -1, 1 })
             {
                 Vector3 foot = edge + new Vector3(side * flagOffset, 0, 0.25f);
-                ShipPhysicsSetup.MakeBox("Berth flagpole", root, foot + Vector3.up * 2, new Vector3(0.12f, 4, 0.12f), material, Post, false);
+                ShipPhysicsSetup.MakeBox("Berth flagpole", root, foot + Vector3.up * 2, new Vector3(0.12f, 4, 0.12f), material, Post, true);
                 ShipPhysicsSetup.MakeBox("Berth flag", root, foot + new Vector3(side * 0.5f, 3.6f, 0), new Vector3(1, 0.6f, 0.05f), material, new Color(0.75f, 0.2f, 0.12f), false);
             }
             Vector3 outward = root.TransformDirection(Vector3.back); outward.y = 0; outward.Normalize();

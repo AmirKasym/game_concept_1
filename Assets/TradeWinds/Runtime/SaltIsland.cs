@@ -50,7 +50,7 @@ namespace TradeWinds
             // Pier: level with the beach, so crates are carried without a step.
             Box("Salt pier", new Vector3(0, Ground - 0.15f, (PierEnd - 18) / 2), new Vector3(5, 0.3f, -18 - PierEnd), Timber, true, material);
             for (float z = PierEnd + 0.6f; z < -24; z += 5)
-                foreach (int side in new[] { -1, 1 }) Box("Pier pile", new Vector3(side * 2.3f, -0.6f, z), new Vector3(0.35f, 3.4f, 0.35f), Dark, false, material);
+                foreach (int side in new[] { -1, 1 }) Box("Pier pile", new Vector3(side * 2.3f, -0.6f, z), new Vector3(0.35f, 3.4f, 0.35f), Dark, true, material);
 
             float[,] heaps = { { -10, -6, 3.4f, 3.6f }, { -15, -1, 2.8f, 2.8f }, { -8, 1, 2.4f, 2.3f }, { -16, -9, 2.2f, 2 } };
             for (int i = 0; i < heaps.GetLength(0); i++)
@@ -72,7 +72,7 @@ namespace TradeWinds
 
             var tower = LowPoly.Spire("Windmill tower", 2.6f, 12, 8, 0, 3); owned.Add(tower);
             LowPoly.Place(tower, transform, new Vector3(9, Ground - 0.1f, 1), 0, material, Wall, true);
-            Box("Windmill cap", new Vector3(9, Ground + 8.4f, 1), new Vector3(2.6f, 1.6f, 2.8f), Roof, false, material);
+            Box("Windmill cap", new Vector3(9, Ground + 8.4f, 1), new Vector3(2.6f, 1.6f, 2.8f), Roof, true, material);
             sails = new GameObject("Windmill sails").transform; sails.SetParent(transform, false); sails.localPosition = new Vector3(9, Ground + 8.4f, -0.9f);
             for (int i = 0; i < 4; i++)
             {
@@ -121,7 +121,7 @@ namespace TradeWinds
             ShipPhysicsSetup.MakeBox("House walls", house, new Vector3(0, size.y / 2, 0), size, material, wall, true);
             foreach (int side in new[] { -1, 1 })
             {
-                var slope = ShipPhysicsSetup.MakeBox("House roof", house, new Vector3(side * size.x * 0.26f, size.y + size.x * 0.13f, 0), new Vector3(size.x * 0.62f, 0.22f, size.z + 0.8f), material, roof, false);
+                var slope = ShipPhysicsSetup.MakeBox("House roof", house, new Vector3(side * size.x * 0.26f, size.y + size.x * 0.13f, 0), new Vector3(size.x * 0.62f, 0.22f, size.z + 0.8f), material, roof, true);
                 slope.transform.localRotation = Quaternion.Euler(0, 0, side * -28);
                 ShipPhysicsSetup.MakeBox("House window", house, new Vector3(side * size.x * 0.28f, size.y * 0.55f, -size.z / 2 - 0.02f), new Vector3(0.8f, 0.9f, 0.08f), material, new Color(0.95f, 0.78f, 0.42f), false);
             }

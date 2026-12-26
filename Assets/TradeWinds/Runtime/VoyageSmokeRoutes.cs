@@ -43,6 +43,8 @@ namespace TradeWinds
             float distance = VoyageGuide.Distance(ship.transform.position, target), length = distance;
             double started = ship.State.Clock, strongest = 0, wettest = 0; string blocked = ""; int shots = 0;
             var open = new float[StormVoyage.LeakCount]; float jammed = 0, thickest = 0, closest = float.MaxValue; int jams = 0;
+            // The mate goes by the ship's clock: a fixed amount per pass made him slower whenever frames were longer.
+            double last = started; int passes = 0, frames = Time.frameCount; float real = Time.realtimeSinceStartup;
             Time.timeScale = 3;
             while (ship.State.Clock - started < 420 && !(ship.State.NearbyBerth() == index && Math.Abs(ship.State.Speed) <= ShipSimulation.MooringMaxSpeed))
             {
@@ -57,13 +59,14 @@ namespace TradeWinds
                 else if (sail != Key.None || helm != Key.None) yield return Keys(0.05f, sail != Key.None ? sail : helm);
                 else yield return Keys(0.05f);
                 if (ship.State.Blocked && blocked == "") blocked = ", RAN INTO " + (ship.Obstacle == null ? "the edge" : ship.Obstacle.name + " " + ship.Obstacle.bounds) + " at " + ship.transform.position + " heading " + ship.State.Heading.ToString("0"); strongest = Math.Max(strongest, storm.Level); wettest = Math.Max(wettest, storm.State.Water);
+                float passed = (float)(ship.State.Clock - last); last = ship.State.Clock; passes++;
                 for (int i = 0; i < open.Length; i++)
                 {
-                    open[i] = storm.State.Leak(i) > 0 ? open[i] + 0.06f : 0;
+                    open[i] = storm.State.Leak(i) > 0 ? open[i] + passed : 0;
                     if (open[i] > 10) storm.State.Repair(i, StormVoyage.RepairSeconds);
                 }
                 if (storm.State.Rudder > 0 && jammed == 0) jams++;
-                jammed = storm.State.Rudder > 0 ? jammed + 0.06f : 0;
+                jammed = storm.State.Rudder > 0 ? jammed + passed : 0;
                 if (jammed > 10) storm.State.RepairRudder(StormVoyage.RudderSeconds); // The mate again, as with leaks.
                 thickest = Mathf.Max(thickest, (float)storm.State.Fog(storm.Clock)); closest = Mathf.Min(closest, SeaReefs.Nearest(ship.transform.position));
                 if (shots == 0 && ship.State.Clock - started > 12)
@@ -75,8 +78,9 @@ namespace TradeWinds
                 if (shots == 1 && storm.Level > 0.95f) { shots++; yield return CaptureScreen("voyage-storm-" + label + ".png"); }
             }
             Time.timeScale = 1;
+            string pace = ", pass " + ((ship.State.Clock - started) / Math.Max(1, passes)).ToString("0.000") + " s, frame " + ((Time.realtimeSinceStartup - real) * 1000 / Math.Max(1, Time.frameCount - frames)).ToString("0.0") + " ms";
             Check(blocked == "" && ship.State.NearbyBerth() == index, label + ": " + length.ToString("0") + " m sailed in " + (ship.State.Clock - started).ToString("0")
-                + " s, storm " + strongest.ToString("0.00") + ", water " + wettest.ToString("0.00") + ", fog " + thickest.ToString("0.00") + ", jams " + jams + ", nearest reef " + closest.ToString("0") + " m" + blocked);
+                + " s, storm " + strongest.ToString("0.00") + ", water " + wettest.ToString("0.00") + ", fog " + thickest.ToString("0.00") + ", jams " + jams + ", nearest reef " + closest.ToString("0") + " m" + pace + blocked);
             yield return Keys(0.15f, Key.B); Time.timeScale = 3; yield return Keys(28); Time.timeScale = 1;
             Check(ship.State.Mooring == MooringPhase.Moored && ship.State.Berth == index, label + ": moored");
         }

@@ -1,5 +1,7 @@
 # Two-island Unity integration
 
+> **FirstVoyage no longer uses this collision.** At startup `Runtime/HarborTown.cs` replaces the market town, and `Runtime/LighthouseRepair.cs` turns off the convex pieces and uses the visible meshes as colliders. The text below describes the source assets and the deployment preview. `--voyage-smoke islands` checks the ports of the game itself.
+
 Runtime component: `Assets/TradeWinds/Runtime/IslandSceneDeployer.cs`. Target: Unity 6000.6.0f1 with URP. The component uses serialized asset references, so no Resources folders, runtime file paths, or AssetDatabase calls are required in a player build.
 
 ## Ready-to-use setup
